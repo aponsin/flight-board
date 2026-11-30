@@ -1,0 +1,2 @@
+PASS #C1438 agent-fetches-attachment 57b4d11e from d146f4959595bd9f363c5f745203b6753f76555f: suite 3934 pass 0 fail; mutation 23/25 killed; INFO P4 ownerAttachment id-shape check equivalent (bound parameter), P23 no test pins that a Range header is ignored on /api/probe/file (get-file's length and sha256 checks would refuse a partial anyway)
+signed-by: Checker 2
