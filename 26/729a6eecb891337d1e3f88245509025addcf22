@@ -1,0 +1,2 @@
+PASS #C1440 agent-attaches-media 26729a6e from 57b4d11e9dddd0db333c2679e587039ce7d9a395: suite 3944 pass 0 fail; mutation 15/17 killed (Q14 raw-branch redirect now killed by 26729a6e); INFO Q15 no test pins that put-file URI-encodes x-file-name (a non-ASCII name would fail loudly in fetch, not leak), Q16 raw size recheck equivalent (content-length checked first)
+signed-by: Checker 2
