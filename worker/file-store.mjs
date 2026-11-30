@@ -37,7 +37,10 @@ export const MAX_DAY_BYTES_AGENTS = 200 * 1024 * 1024;
 // a raw upload's body is the file itself, so its own cap is MAX_FILE_BYTES.
 export const MAX_BODY_BYTES = Math.ceil(MAX_JSON_FILE_BYTES / 3) * 4 + 64 * 1024;
 export const RAW_PATH = "/api/files/raw";
-export const bodyCap = (path) => (path === RAW_PATH ? MAX_FILE_BYTES : MAX_BODY_BYTES);
+// #C1440 (agent-attaches-media): an agent's video or voice-over on the Mac, sent raw with the probe's token by scripts/put-file.mjs.
+// Probe only and MEDIA_TYPES only (pictures and text keep the JSON route), so its 90 MB body is the one other raw exception.
+export const PROBE_RAW_PATH = "/api/probe/file-raw";
+export const bodyCap = (path) => (path === RAW_PATH || path === PROBE_RAW_PATH ? MAX_FILE_BYTES : MAX_BODY_BYTES);
 export const ID = /^[A-Za-z0-9_-]{16,64}$/;
 const IMAGE = /^image\//;
 // What /_blob shows in place (a picture, a player); anything else is a download.

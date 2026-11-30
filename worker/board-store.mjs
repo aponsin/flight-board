@@ -2,7 +2,7 @@
 // logged (rule, card, who, time) and returned, nothing is written. `db` is a D1 binding (or tests/helpers/d1-sqlite.mjs).
 import { pausedDepLanded, PAUSE_DEP_END, openDecisionHolds, DECISION_ROW, decisionRowKept, rcOffWakes, RC_OFF_CARD, landedUnbuilt, reviewLateWakes, REVIEW_LATE_MARK, reworkTriggered, signoffClears, reviewHoldRole, staleCopies, COPY_CARD, E2E_CARD, TRUTH_CARD, truthWake, e2eWake, e2eWakeLine, staleMsOf, holdEndRefusal, autoHoldEnd, heldWakes, endedHolds, holdWords, phaseMedians, slowWakes, SLOW_ROW_END, outOfOrderWork, ORDER_ROW_END, askRefusal, cardWriteRefusal, closeRefusal, withdrawRefusal, outdatedRefusal, replacedByNum, answerShapeRefusal, messageExtrasRefusal, listWriteRefusal, evidenceRefusal, liveNow, historyRows, whoForPhase, PHASES, stalledWaits, stallMsOf, shipSlowMsOf, quotaHold, postedFreshMsOf, copyStaleMsOf, landedUnbuiltMsOf, holdNoEndMsOf, autoCloseMsOf, quotaOutPctOf, stepRefusal, stackSwitchRefusal, reviewClaimRefusal, queueWriteRefusal, queueMoveRefusal, pullOutRefusal, groupMoveRefusal, groupRenameRefusal, moveToGroupRefusal, slugOfName, groupPastBuild, slotKeyOf, SLOT_PREFIX, hasPlace, groupCompare, orderListOf, agentRank, isRework, startedGroupSet, groupOf, queueRank, dependsNotLive, ASK_PARTS, ASK_OPTIONAL_PARTS, APPROVE, PROBE_CARD_ID, PROBE_CARD_ID_MAX, isBoardCard, typedOther, zTimeRefusal, inlineListRefusal, installWaitStep, INSTALL_WAIT, movedOnAsks, AUTO_CLOSED_BY, DONE_EVIDENCE, AGENT_STALL, agentStallRow, agentStallOf, raisedIssues, unexplainedStepBack, issueTotal, REASON_COUNTER, sweepAsk, SWEEP_TITLE } from "./board-rules.mjs";
 import { classifySend, nudgeLine, shouldSend, wakeStatus, shouldTellOwner, wakeLimits } from "./wake-rules.mjs";
-import { readFiles, screenshotsRefusal, parseShot, derivedFor, SAVE_COMMAND } from "./file-store.mjs";
+import { readFiles, screenshotsRefusal, parseShot, derivedFor, SAVE_COMMAND, filesRefusal, linkFiles } from "./file-store.mjs";
 import { noteShip, readShips } from "./compat-ships.mjs";
 import { readUsage } from "./compat-usage.mjs";
 import { mtDayTime } from "./team-time.mjs";
@@ -360,8 +360,8 @@ async function ownerReads(db, threadId) {
 
 // A message on a thread (a card id, an ask id or a free thread name). Delivery to Manager is the wake's business.
 export async function postMessage(db, now, who, m) {
-  const ok = m && typeof m === "object" && Object.keys(m).every((k) => ["thread_id", "body", "kind", "options", "screenshots"].includes(k)) && typeof m.thread_id === "string" && /^[A-Za-z0-9-]{1,64}$/.test(m.thread_id) && typeof m.body === "string" && m.body.trim() && m.body.length <= 8000;
-  if (!ok) return refuse(db, now, { rule: "message-shape", detail: "thread_id and body, body 1 to 8000 characters, and for an agent a kind, options and screenshots; nothing else" }, m?.thread_id, who);
+  const ok = m && typeof m === "object" && Object.keys(m).every((k) => ["thread_id", "body", "kind", "options", "screenshots", "files"].includes(k)) && typeof m.thread_id === "string" && /^[A-Za-z0-9-]{1,64}$/.test(m.thread_id) && typeof m.body === "string" && m.body.trim() && m.body.length <= 8000;
+  if (!ok) return refuse(db, now, { rule: "message-shape", detail: "thread_id and body, body 1 to 8000 characters, and for an agent a kind, options, screenshots and files; nothing else" }, m?.thread_id, who);
   // #C1254: a decision post on a card of a visual lane gets no Yes/No exemption, so the store tells the rule which card it is on.
   // #C1255 (Checker 2's LOW on c36d3415): a thread that is an ask's belongs to the ask's card, so the lane is read through it too.
   const lookCard = m.kind === "decision" && Array.isArray(m.options) ? ((await db.prepare("SELECT card_id FROM asks WHERE id = ?").bind(m.thread_id).first())?.card_id ?? m.thread_id) : null;
@@ -382,9 +382,14 @@ export async function postMessage(db, now, who, m) {
     const keys = new Set((m.options ?? []).map((o) => o.key));
     for (const s of m.screenshots) { const p = parseShot(s); if (p.option && !keys.has(p.option)) return refuse(db, now, { rule: "screenshots-option", detail: `${p.id} names option ${p.option}, which this message does not offer` }, m.thread_id, who); }
   }
+  // #C1440: an agent's message may also carry files (stored file ids, up to 10): a video or voice-over the owner should watch or hear, stored
+  // with scripts/put-file.mjs. They are linked to the message as the owner's own files are, so the page plays them in place under it.
+  const fl = await filesRefusal(db, m.files);
+  if (fl.refused) return refuse(db, now, fl.refused, m.thread_id, who);
   const shots = Array.isArray(m.screenshots) && m.screenshots.length ? JSON.stringify(m.screenshots) : null;
   const id = `m-${now}-${crypto.randomUUID().slice(0, 8)}`;
   await db.prepare("INSERT INTO messages (id, thread_id, author, body, created_at, kind, options, screenshots) VALUES (?, ?, ?, ?, ?, ?, ?, ?)").bind(id, m.thread_id, who, m.body, now, m.kind ?? null, m.options ? JSON.stringify(m.options) : null, shots).run();
+  await linkFiles(db, now, "message", id, fl.ids);
   return { ok: true, id };
 }
 
@@ -1133,7 +1138,8 @@ export async function agentNoteRefusal(db, now, who, args, door = "manager") {
   const t = args?.thread_id;
   if (typeof t !== "string" || !/^[A-Za-z0-9-]{1,64}$/.test(t)) return null; // a malformed post is the message-shape rule's
   // Checker 2's F1 on 7b72da97: a decision (kind "decision": #C1294 puts them on card threads before he has written) and a post that carries screenshots are meant for the owner.
-  if (args?.kind === "decision" || (Array.isArray(args?.screenshots) && args.screenshots.length)) return null;
+  // #C1440: a post that carries files (a render to watch) is meant for the owner too.
+  if (args?.kind === "decision" || (Array.isArray(args?.screenshots) && args.screenshots.length) || (Array.isArray(args?.files) && args.files.length)) return null;
   if (!(await db.prepare("SELECT 1 AS x FROM cards WHERE id = ?").bind(t).first())) return null; // not a card's thread
   if (await db.prepare("SELECT 1 AS x FROM messages WHERE thread_id = ? AND author = 'owner' LIMIT 1").bind(t).first()) return null;
   return refuse(db, now, { rule: "agent-note-on-card", detail: `the owner has written nothing on ${t}'s thread, so a post there would show to him as a reply that is not one: ${door === "manager" ? "a note for an agent goes by send_message to that agent" : "send it to Manager by message (send_message), not as a post on a card thread"}` }, t, who);

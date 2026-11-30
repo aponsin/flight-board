@@ -10,16 +10,21 @@
 // What may be uploaded is narrow on purpose, because a stored file is readable by every agent and person past Access and the owner's folder also holds secrets
 // (the env file, board.private.json): the real path (symlinks resolved) must be inside a root (rootsFor); no part of it below the root may start with a dot or look like a
 // secret (SECRET_NAME); it must be a plain file, not owner-only (mode 0600 marks a secret on this Mac), not empty, no bigger than the store's cap, and of a type
-// that is a picture or plain text (no JSON). The Worker sniffs the bytes against the type again.
+// that is a picture, plain text (no JSON) or, since #C1440, a video or sound file (MP4, MOV, M4A, MP3, WAV, up to 90 MB, sent raw to POST /api/probe/file-raw).
+// The Worker sniffs the bytes against the type again.
 import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { homedir, userInfo } from "node:os";
 import { basename, dirname, extname, isAbsolute, join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { MAX_JSON_FILE_BYTES as MAX_FILE_BYTES } from "../worker/file-store.mjs"; // it sends base64 in JSON (POST /api/probe/file), so the JSON cap
+import { MAX_JSON_FILE_BYTES as MAX_FILE_BYTES, MAX_FILE_BYTES as MAX_RAW_BYTES, MEDIA_TYPES, PROBE_RAW_PATH } from "../worker/file-store.mjs"; // pictures and text go as base64 in JSON (POST /api/probe/file), so the JSON cap; a video or sound file goes raw (#C1440)
 import { loadEnv, accessHeaders, FETCH_TIMEOUT_MS } from "../collector/probe-board.mjs";
 import { runnableText } from "./hooks-check.mjs";
 
-export const TYPES = { ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp", ".pdf": "application/pdf", ".txt": "text/plain", ".md": "text/markdown", ".csv": "text/csv" };
+export const TYPES = { ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp", ".pdf": "application/pdf", ".txt": "text/plain", ".md": "text/markdown", ".csv": "text/csv",
+  // #C1440 (11-30: Mainsite rendered two videos for the owner to watch before a ship and could not attach them): video and sound, sent raw, up to 90 MB.
+  ".mp4": "video/mp4", ".mov": "video/quicktime", ".m4a": "audio/mp4", ".mp3": "audio/mpeg", ".wav": "audio/wav" };
+// The size a file of this type may be: a video or sound file goes raw (90 MB); anything else as base64 in JSON (15 MB).
+export const capFor = (type) => (MEDIA_TYPES.includes(type) ? MAX_RAW_BYTES : MAX_FILE_BYTES);
 // A name part that says "secret". secret, token, password, passwd, credential, apikey and the ssh key file names are refused anywhere in the name (so mytoken.txt, passwords.txt,
 // apikey.txt and ssh_id_rsa.txt are refused); private, env, key and cookie only as a whole word (so keyboard.png is fine and my-key.png is not).
 export const SECRET_NAME = /(secret|token|password|passwd|credential|api[-_ ]?key|id_rsa|id_ed25519|id_ecdsa|id_dsa)|(^|[^a-z])(private|env|key|keys|cookie|cookies)([^a-z]|$)/i;
@@ -79,9 +84,9 @@ export function checkPath(input, { roots, realpath = realpathSync, stat = statSy
   if ((st.mode & 0o077) === 0) return no("the file is readable by its owner only, which marks a secret on this Mac");
   if (st.nlink > 1) return no("the file has another hard link, so it may be the same file as one outside the folders");
   if (st.size === 0) return no("the file is empty");
-  if (st.size > MAX_FILE_BYTES) return no(`over the store's ${MAX_FILE_BYTES} byte cap`);
   const type = TYPES[extname(real).toLowerCase()];
   if (!type) return no(`a ${extname(real) || "no-extension"} file: only ${Object.keys(TYPES).join(" ")}`);
+  if (st.size > capFor(type)) return no(`over the store's ${capFor(type)} byte cap for ${type}`);
   return { ok: true, real, type, size: st.size, name: basename(real) };
 }
 
@@ -146,8 +151,15 @@ export async function putLocalFile({ path, envFile, configPath, name, fetchImpl 
   if (!c.ok) return c;
   let res;
   try {
-    res = await fetchImpl(`${c.base}/api/probe/file`, { method: "POST", headers: c.headers, redirect: "error", signal: AbortSignal.timeout(FETCH_TIMEOUT_MS * 4),
-      body: JSON.stringify({ name: name ?? p.name, type: p.type, data: readFileSync(p.real).toString("base64") }) });
+    if (MEDIA_TYPES.includes(p.type)) {
+      // #C1440: the bytes themselves, the type as content-type and the name in x-file-name, as the owner's page sends a video.
+      const bytes = readFileSync(p.real);
+      res = await fetchImpl(`${c.base}${PROBE_RAW_PATH}`, { method: "POST", headers: { ...c.headers, "content-type": p.type, "x-file-name": encodeURIComponent(name ?? p.name), "content-length": String(bytes.length) },
+        redirect: "error", signal: AbortSignal.timeout(FETCH_TIMEOUT_MS * 30), body: bytes });
+    } else {
+      res = await fetchImpl(`${c.base}/api/probe/file`, { method: "POST", headers: c.headers, redirect: "error", signal: AbortSignal.timeout(FETCH_TIMEOUT_MS * 4),
+        body: JSON.stringify({ name: name ?? p.name, type: p.type, data: readFileSync(p.real).toString("base64") }) });
+    }
   } catch (e) { return no(`the board could not be reached (${String(e?.name ?? "error").slice(0, 40)})`); }
   let body = null; try { body = await res.json(); } catch { /* not JSON */ }
   if (res.ok && body?.ok === true && typeof body.id === "string") return { ok: true, id: body.id, name: body.name, type: body.contentType ?? p.type, size: body.sizeBytes ?? p.size };
@@ -167,7 +179,8 @@ export async function main(argv, { fetchImpl = fetch, out = (l) => console.log(l
   const r = await putLocalFile({ path, envFile: get("--env") ?? process.env.BOARD_ENV_FILE, configPath: get("--config") ?? process.env.BOARD_CONFIG, name: get("--name"), fetchImpl, roots, settingsText });
   if (!r.ok) { err(`PUT FAILED: ${r.reason}`); return exit(1); }
   out(`FILE ${r.id} ${r.name} ${r.type} ${r.size}`);
-  out(`Attach it: screenshots: ["${r.id}"] in a post or an ask, or "${r.id} A: label" under a Decision option.`);
+  if (MEDIA_TYPES.includes(r.type)) out(`Attach it: files: ["${r.id}"] in a post; the owner's page plays it under the message.`);
+  else out(`Attach it: screenshots: ["${r.id}"] in a post or an ask, or "${r.id} A: label" under a Decision option.`);
   return exit(0);
 }
 
