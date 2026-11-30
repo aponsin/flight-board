@@ -28,6 +28,11 @@ export { TOOLS, MODEL };
 export const STILLS = 4;
 const EXT = { "audio/mp4": "m4a", "audio/mpeg": "mp3", "audio/wav": "wav", "video/mp4": "mp4", "video/quicktime": "mov", "image/heic": "heic" };
 const short = (s) => String(s ?? "").replace(/\s+/g, " ").trim().slice(0, 160);
+// #C1437 (Security's INFO 3 on #C1433): ffmpeg and ffprobe never guess what an owner-sent file is. Left to guess, a file named .mp4 that
+// is really an ffconcat list or a playlist makes them open other files on this Mac and read them into the stills or the words. So each
+// input is read with the one demuxer its sniffed type allows, and only through the file protocol.
+export const DEMUXER = { "video/mp4": "mov", "video/quicktime": "mov", "audio/mp4": "mov", "audio/mpeg": "mp3", "audio/wav": "wav" };
+export const inputArgs = (type, input) => ["-protocol_whitelist", "file", "-f", DEMUXER[type], "-i", input];
 
 // A command, never through a shell: { ok, out, why }. `run` is spawnSync's shape, so a test passes its own. #C1434: `left` is what is left of
 // the file's time limit (ms); the command gets no more than that, and none at all once it is spent.
@@ -54,9 +59,9 @@ export function stillTimes(seconds, n = STILLS) {
 }
 
 // The words of a sound file: ffmpeg makes the 16 kHz mono WAV whisper-cli reads, whisper-cli writes <dir>/words.txt.
-function transcribe({ cmd, read, tools, model, dir, input }) {
+function transcribe({ cmd, read, tools, model, dir, input, type }) {
   const wav = join(dir, "sound.wav");
-  const a = cmd(tools.ffmpeg, ["-nostdin", "-v", "error", "-y", "-i", input, "-vn", "-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le", wav]);
+  const a = cmd(tools.ffmpeg, ["-nostdin", "-v", "error", "-y", ...inputArgs(type, input), "-vn", "-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le", wav]);
   if (!a.ok) return a;
   const w = cmd(tools.whisper, ["-m", model, "-f", wav, "-l", "auto", "-nt", "-otxt", "-of", join(dir, "words")]);
   if (!w.ok) return w;
@@ -71,7 +76,7 @@ export function deriveOne({ type, input, dir, run = spawnSync, read = readFileSy
   const kind = kindOf(type);
   const deadline = now() + limitMs;
   const cmd = (file, args) => call(run, file, args, limitMs, deadline - now());
-  if (!kind) return { failed: `not a voice note, video or HEIC picture (${short(type)})` };
+  if (!kind || (kind !== "picture" && !DEMUXER[type])) return { failed: `not a voice note, video or HEIC picture (${short(type)})` };
   if (kind === "picture") {
     const out = join(dir, "picture.jpg");
     const s = cmd(tools.sips, ["-s", "format", "jpeg", "-s", "formatOptions", "80", "--resampleHeightWidthMax", "2048", input, "--out", out]);
@@ -82,19 +87,19 @@ export function deriveOne({ type, input, dir, run = spawnSync, read = readFileSy
   const wait = waitsFor(type, { exists, tools, model });
   if (wait) return { wait };
   if (kind === "audio") {
-    const t = transcribe({ cmd, read, tools, model, dir, input });
+    const t = transcribe({ cmd, read, tools, model, dir, input, type });
     if (!t.ok) return { failed: t.why };
     return t.transcript ? { transcript: t.transcript } : { failed: "no words were heard" };
   }
   // A video: how long it is and whether it has sound, then its stills and (with sound) its words.
-  const p = cmd(tools.ffprobe, ["-v", "error", "-show_entries", "format=duration:stream=codec_type", "-of", "json", input]);
+  const p = cmd(tools.ffprobe, ["-v", "error", "-show_entries", "format=duration:stream=codec_type", "-of", "json", "-protocol_whitelist", "file", "-f", DEMUXER[type], input]);
   if (!p.ok) return { failed: p.why };
   let info = {}; try { info = JSON.parse(p.out); } catch { return { failed: "ffprobe gave no reading" }; }
   const seconds = Number(info?.format?.duration), sound = (info?.streams ?? []).some((s) => s?.codec_type === "audio");
   const frames = [];
   for (const [k, at] of stillTimes(seconds).slice(0, FRAMES_MAX).entries()) {
     const out = join(dir, `still-${k + 1}.jpg`);
-    const f = cmd(tools.ffmpeg, ["-nostdin", "-v", "error", "-y", "-ss", String(at), "-i", input, "-frames:v", "1", "-vf", "scale='min(1280,iw)':-2", "-q:v", "4", out]);
+    const f = cmd(tools.ffmpeg, ["-nostdin", "-v", "error", "-y", "-ss", String(at), ...inputArgs(type, input), "-frames:v", "1", "-vf", "scale='min(1280,iw)':-2", "-q:v", "4", out]);
     if (!f.ok) return { failed: f.why };
     const jpg = read(out);
     if (jpg.length && jpg.length <= FRAME_MAX_BYTES) frames.push(Buffer.from(jpg).toString("base64"));
@@ -102,7 +107,7 @@ export function deriveOne({ type, input, dir, run = spawnSync, read = readFileSy
   const got = {};
   if (frames.length) got.frames = frames;
   if (sound) {
-    const t = transcribe({ cmd, read, tools, model, dir, input });
+    const t = transcribe({ cmd, read, tools, model, dir, input, type });
     if (t.ok && t.transcript) got.transcript = t.transcript;
     // Out of time on its words: the stills are not enough to call it done, and trying again would run past the limit again, so it fails.
     else if (!t.ok && /time limit/.test(t.why)) return { failed: t.why };

@@ -228,20 +228,31 @@ export async function putDerived(ctx, id, body) {
   if (!Array.isArray(frames) || frames.length > FRAMES_MAX || !frames.every((x) => typeof x === "string")) return no(refusal("media-shape", `frames: a list of at most ${FRAMES_MAX} base64 JPEGs`));
   if (transcript.length > TRANSCRIPT_MAX) return no(refusal("media-shape", `a transcript of at most ${TRANSCRIPT_MAX} characters`));
   if (!failed && !transcript && !frames.length) return no(refusal("media-shape", "a transcript, frames, or failed: why"));
-  if (frames.some((x) => x.length > Math.ceil(FRAME_MAX_BYTES / 3) * 4 + 4)) return no(refusal("file-too-large", `a frame over ${FRAME_MAX_BYTES} bytes`));
+  // #C1437 (Checker 2's M14): the decoded size, to the byte, so a still one byte over 2 MB is refused here and not only at putFile's 15 MB.
+  const decoded = (x) => Math.floor((x.length * 3) / 4) - (x.endsWith("==") ? 2 : x.endsWith("=") ? 1 : 0);
+  if (frames.some((x) => decoded(x) > FRAME_MAX_BYTES)) return no(refusal("file-too-large", `a frame over ${FRAME_MAX_BYTES} bytes`));
   const base = src.name.replace(/\.[A-Za-z0-9]{1,5}$/, "");
   const ids = [];
+  // #C1437 (Security's INFO 4 on #C1433): frames stored for a result that is then not kept (a later frame refused, or a second run for
+  // the same file losing the race on file_derived's key) are removed again, so no stored still is left that nothing links to.
+  const drop = async () => { for (const f of ids) { await ctx.bucket.delete(f).catch(() => {}); await db.prepare("DELETE FROM files WHERE id = ?").bind(f).run(); } };
   for (const [n, data] of frames.entries()) {
     const r = await putFile(ctx, { name: `${base} frame ${n + 1}.jpg`, type: "image/jpeg", data });
-    if (!r.ok) return r;
+    if (!r.ok) { await drop(); return r; }
     ids.push(r.id);
   }
   const row = (kind, pos, fileId, text) => db.prepare("INSERT INTO file_derived (source_id, kind, pos, file_id, text, at) VALUES (?, ?, ?, ?, ?, ?)").bind(id, kind, pos, fileId, text, now);
-  await db.batch([
-    ...(failed ? [row("failed", 0, null, failed)] : []),
-    ...(transcript ? [row("transcript", 0, null, transcript)] : []),
-    ...ids.map((f, n) => row("frame", n, f, null)),
-  ]);
+  try {
+    await db.batch([
+      ...(failed ? [row("failed", 0, null, failed)] : []),
+      ...(transcript ? [row("transcript", 0, null, transcript)] : []),
+      ...ids.map((f, n) => row("frame", n, f, null)),
+    ]);
+  } catch (e) {
+    await drop();
+    if (await db.prepare("SELECT 1 AS x FROM file_derived WHERE source_id = ?").bind(id).first()) return no(refusal("media-not-pending", String(id).slice(0, 64)));
+    throw e;
+  }
   return { ok: true, id, frames: ids, transcript: transcript.length, ...(failed ? { failed } : {}) };
 }
 
