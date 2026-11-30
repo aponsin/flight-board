@@ -1,0 +1,1 @@
+SECURE: #C1436 fold-data-fragments-1130 (Security, 2026-11-30). Docs only: the 5 dated fragments in docs/DATA.d move verbatim into docs/DATA.md (5 lines out, the same 5 in). No code, test, worker, hook or migration change; no real names, ids or private paths in the public repo. No pack needed.
