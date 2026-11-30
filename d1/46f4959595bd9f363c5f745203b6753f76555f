@@ -1,0 +1,2 @@
+PASS #C1437 media-text-hardening d146f495 from dd24aaa3cbb4cf2cd24ecb2215c010797c2b6316: suite 3922 pass 0 fail; mutation 13/13 killed; live ffmpeg 7.1 probe: an ffconcat list named .mp4 is refused under -f mov, a real MP4 still gives stills and sound; closes my M14. INFO: a lost race is caught only on a shared key (a failed row vs a transcript row from two runs would both stand); the lock makes that unlikely
+signed-by: Checker 2
