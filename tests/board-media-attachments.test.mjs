@@ -409,7 +409,10 @@ test("a sent video and voice note play in place (controls, no autoplay), the tra
   b.setDownloads({ save() {} });
   const v = "aaaaaaaaaaaaaaaaaaaaaaaa", a = "bbbbbbbbbbbbbbbbbbbbbbbb", h = "cccccccccccccccccccccccc";
   const html = b.fileLinks([{ id: v, name: "bug.mov", type: "video/quicktime" }, { id: a, name: "memo.m4a", type: "audio/mp4", transcript: "Ship <it> Friday" }, { id: h, name: "IMG.HEIC", type: "image/heic" }]);
-  assert.match(html, new RegExp(`<video controls preload="metadata" playsinline src="/_blob/${v}" aria-label="bug.mov"></video>`));
+  // Designer's nit: #t=0.1, so Safari draws the first frame instead of a black box.
+  assert.match(html, new RegExp(`<video controls preload="metadata" playsinline src="/_blob/${v}#t=0\\.1" aria-label="bug.mov"></video>`));
+  // Designer's F1: the transcript sits directly under its own player, before the save button.
+  assert.match(html, new RegExp(`<audio [^>]*src="/_blob/${a}"[^>]*></audio><details class="ftrans">.*?</details><span class="fsave"><button type="button" class="filesave" data-save="${a}"`));
   assert.match(html, new RegExp(`<audio controls preload="metadata" src="/_blob/${a}" aria-label="memo.m4a"></audio>`));
   assert.doesNotMatch(html, /autoplay/);
   assert.match(html, /<details class="ftrans"><summary>Transcript<\/summary><p>Ship &lt;it&gt; Friday<\/p><\/details>/, "escaped");
@@ -423,7 +426,7 @@ test("a sent video and voice note play in place (controls, no autoplay), the tra
 
 test("a redraw of a changed row keeps a player that has started: the playing one moves into the new row in place of its twin", () => {
   const b = loadNames(["carryMedia"]);
-  const src = "/_blob/aaaaaaaaaaaaaaaaaaaaaaaa";
+  const src = "/_blob/aaaaaaaaaaaaaaaaaaaaaaaa#t=0.1"; // a video's src carries the first-frame fragment (Designer's nit)
   const player = (tagName, playing) => ({ tagName, paused: !playing, currentTime: playing ? 12 : 0, getAttribute: () => src });
   const twin = { parentNode: null }, replaced = [];
   const holder = { replaceChild: (m, t) => replaced.push([m, t]) };
@@ -439,4 +442,11 @@ test("a redraw of a changed row keeps a player that has started: the playing one
   assert.equal(replaced.length, 0, "only a /_blob source");
   const page = readFileSync(new URL("../page/board.template.html", import.meta.url), "utf8");
   assert.match(page, /const moved=o\?carryBoxes\(o,n\):\[\];\n\s*if\(o\)carryMedia\(o,n\);/, "patchHtml calls it for every changed row");
+});
+
+test("Designer's F1: between two media items there is clearly more space than inside one, so a transcript reads as its own note's", () => {
+  const page = readFileSync(new URL("../page/board.template.html", import.meta.url), "utf8");
+  const rule = page.match(/\.fmedia\{([^}]*)\}/)[1];
+  const gap = Number(rule.match(/gap:(\d+)px/)[1]), below = Number(rule.match(/margin:\d+px 0 (\d+)px/)[1]);
+  assert.equal(gap, 4); assert.ok(below >= 4 * gap, `${below}px between items against ${gap}px inside one`);
 });

@@ -431,7 +431,7 @@ button.sbtn.sbtn:disabled{opacity:1}
 .tmore:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .reply.drop,.newthread.drop{outline:2px dashed var(--accent);outline-offset:4px;border-radius:6px}
 .sentfiles a{color:inherit}.filesave{display:inline-flex;align-items:center;min-height:32px;padding:4px 2px;font:inherit;color:var(--accent);background:none;border:0;text-decoration:underline;cursor:pointer}.filesave:disabled{opacity:.6;cursor:progress}.savenote{color:var(--muted);margin-left:4px}.savenote:empty{display:none}.fsep{color:var(--muted)}
-.fmedia{display:flex;flex-direction:column;gap:4px;margin:6px 0;max-width:100%}.fmedia video{display:block;width:min(100%,480px);max-height:360px;border-radius:8px;background:#000}.fmedia audio{display:block;width:min(100%,420px)}.ftrans summary{cursor:pointer;color:var(--muted);font-size:.85rem}.ftrans p{margin:4px 0 0;white-space:pre-wrap;font-size:.9rem}
+.fmedia{display:flex;flex-direction:column;gap:4px;margin:6px 0 16px;max-width:100%}.fmedia video{display:block;width:min(100%,480px);max-height:360px;border-radius:8px;background:#000}.fmedia audio{display:block;width:min(100%,420px)}.ftrans summary{cursor:pointer;color:var(--muted);font-size:.85rem}.ftrans p{margin:4px 0 0;white-space:pre-wrap;font-size:.9rem}
 .reply.sent{padding:8px 10px;border-radius:6px;font-size:.9rem;background:var(--ok-soft);color:var(--ok)}
 .reply.sent.help{background:var(--bad-soft);color:var(--bad)}
 /* Who is on what (#C1331, the owner's design): one column per agent, no table lines or shading, the busiest on the left and idle agents on the right, sideways scroll when it does not fit.
@@ -1141,7 +1141,7 @@ function saveBtn(f){return downloadsRef
     ?`<span class="fsave"><button type="button" class="filesave" data-save="${f.id}" data-name="${esc(f.name||"file")}" data-type="${esc(f.type||"")}">${esc(f.name||"file")}</button><small class="savenote" role="status"></small></span>`
     :`<span class="fname" title="Saving files isn't available in this view">${esc(f.name||"file")}</span>`}
 function mediaHtml(f){const v=/^video\//.test(String(f.type||"")),src=`/_blob/${f.id}`,label=esc(f.name||(v?"video":"audio"));
-  return `<span class="fmedia">${v?`<video controls preload="metadata" playsinline src="${src}" aria-label="${label}"></video>`:`<audio controls preload="metadata" src="${src}" aria-label="${label}"></audio>`}${saveBtn(f)}${typeof f.transcript==="string"&&f.transcript?`<details class="ftrans"><summary>Transcript</summary><p>${esc(f.transcript)}</p></details>`:""}</span>`}
+  return `<span class="fmedia">${v?`<video controls preload="metadata" playsinline src="${src}#t=0.1" aria-label="${label}"></video>`:`<audio controls preload="metadata" src="${src}" aria-label="${label}"></audio>`}${typeof f.transcript==="string"&&f.transcript?`<details class="ftrans"><summary>Transcript</summary><p>${esc(f.transcript)}</p></details>`:""}${saveBtn(f)}</span>`}
 function fileLinks(fs){const ok=(fs||[]).filter(f=>f&&blobId(f.id)&&!(f.type==="image/heic"&&heicFailed.has(f.id))),gone=(fs||[]).filter(f=>f&&blobId(f.id)&&f.type==="image/heic"&&heicFailed.has(f.id));
   const media=ok.filter(isMediaFile).map(mediaHtml);
   const imgs=ok.filter(isImage).map(f=>`<button type="button" class="thumb fthumb" data-full="/_blob/${f.id}" data-cap="${esc(f.name||"image")}"><img src="${esc(thumbSrc("/_blob/"+f.id))}" alt="${esc(f.name||"image")}" loading="lazy"${f.type==="image/heic"?` data-heic="${f.id}"`:""}></button>`);
@@ -2121,7 +2121,7 @@ function patchHtml(el,html){if(!el.childNodes||typeof document.createElement!=="
 // player is moved into the new row in place of its fresh twin (the same /_blob source), so it never stops or starts over.
 function carryMedia(o,n){if(o.nodeType!==1||n.nodeType!==1||typeof o.querySelectorAll!=="function")return;
   [...o.querySelectorAll("video[src],audio[src]")].filter(m=>(m.tagName==="VIDEO"||m.tagName==="AUDIO")&&(!m.paused||m.currentTime>0)).forEach(m=>{const src=m.getAttribute("src");
-    if(!BLOB_PATH.test(src||""))return;const twin=n.querySelector(`${m.tagName.toLowerCase()}[src="${src}"]`);if(twin&&twin.parentNode)twin.parentNode.replaceChild(m,twin)})}
+    if(!BLOB_PATH.test(String(src||"").replace(/#t=0\.1$/,"")))return;const twin=n.querySelector(`${m.tagName.toLowerCase()}[src="${src}"]`);if(twin&&twin.parentNode)twin.parentNode.replaceChild(m,twin)})}
 const BOXES="textarea[id],input[id]",NOT_TEXT=/^(button|checkbox|radio|submit|reset|file|hidden|image|range|color)$/;
 function carryBoxes(o,n){const moved=[];if(o.nodeType!==1||n.nodeType!==1||typeof o.querySelectorAll!=="function")return moved;
   [...o.querySelectorAll(BOXES)].filter(b=>!NOT_TEXT.test(b.type||"")).forEach(b=>{const focused=document.activeElement===b;if(!focused&&!b.value)return;
