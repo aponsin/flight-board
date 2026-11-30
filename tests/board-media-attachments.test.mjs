@@ -375,13 +375,13 @@ test("runOnce: lists what waits, reads each one's bytes into a private folder it
       return new Response(WAV);
     };
     const derive = ({ input, dir: d }) => { folders.push(d); assert.equal(statSync(d).mode & 0o077, 0, "only this user reads the bytes"); assert.deepEqual(readFileSync(input), WAV); return { transcript: "Ship it." }; };
-    const r = await runOnce({ envFile: env, configPath: undefined, fetchImpl, derive, tmp: dir });
+    const r = await runOnce({ envFile: env, configPath: undefined, fetchImpl, derive, tmp: dir, waitOf: () => null });
     assert.equal(r.ok, true); assert.deepEqual(r.lines, [`MEDIA ${id} memo.m4a: 8 characters of words, 0 still(s)`]);
     assert.deepEqual(seen.filter(Array.isArray).map((x) => [x[0], x[1]]), [["GET", "https://board.test/api/probe/media"], ["GET", `https://board.test/api/probe/media/${id}`], ["POST", `https://board.test/api/probe/media/${id}`]]);
     assert.deepEqual(seen.find((x) => !Array.isArray(x)), { transcript: "Ship it." });
     assert.equal(folders.length, 1); assert.throws(() => statSync(folders[0]), /ENOENT/, "the bytes' folder is removed");
     // A voice note that must wait is not posted at all, so it is made on a later run.
-    const w = await runOnce({ envFile: env, fetchImpl, derive: () => ({ wait: "whisper.cpp is not installed" }), tmp: dir });
+    const w = await runOnce({ envFile: env, fetchImpl, derive: () => ({ wait: "whisper.cpp is not installed" }), tmp: dir, waitOf: () => null });
     assert.match(w.lines[0], /waits \(whisper\.cpp is not installed\)/);
     assert.equal(JSON.stringify(r.lines + w.lines).includes("s3cr3t"), false, "never the token");
   } finally { rmSync(dir, { recursive: true, force: true }); }

@@ -8,6 +8,7 @@ import { runChild, startRun, JOBS } from "./probe-run.mjs";
 import { pairCoversFor, boardRepoPath } from "./pair-wait.mjs";
 import { dispatchRun, writeStackQueue, writeOpenAsks, writeLandHolds } from "./store-dispatch.mjs";
 import { checkConfig, fullConfig, boardId, home } from "../scripts/config.mjs";
+import { kickMedia } from "./media-kick.mjs";
 
 export const SEND_TIMEOUT_MS = 25_000;  // two of them fit inside the ask job's limit (#C1208)
 export const FETCH_TIMEOUT_MS = 8_000;
@@ -139,7 +140,13 @@ export async function main(argv, { env = process.env, exit = (c) => process.exit
   const run = startRun(job);
   const headers = accessHeaders(cfg);
   try {
-    if (job === "dispatch") await run.step("write the dispatch files", () => dispatchJob({ base, headers, fetchImpl, ...team, log: run.log }));
+    if (job === "dispatch") {
+      await run.step("write the dispatch files", () => dispatchJob({ base, headers, fetchImpl, ...team, log: run.log }));
+      // #C1434: start the Mac's media run (voice notes to words, videos to stills) when a file waits; detached, so this minute is not held.
+      // A failure here is logged and never fails the dispatch.
+      try { await run.step("start the media run", () => kickMedia({ base, headers, fetchImpl, dir: team.dir, configPath: get("--config"), envFile: get("--env"), fetchTimeoutMs: FETCH_TIMEOUT_MS, log: run.log })); }
+      catch (e) { run.log(`media: not started: ${String(e?.message ?? e).slice(0, 200)}`); }
+    }
     else if (job === "ask") await run.step("ask the store", () => askJob({ base, headers, fetchImpl, log: run.log, send: (l) => realSend(l, { claudePath, cwd: get("--send-cwd") }) }));
     else await run.step("read version.json", () => liveJob({ base, headers, productUrl: get("--product"), log: run.log }));
     return exit(run.finish(0));
