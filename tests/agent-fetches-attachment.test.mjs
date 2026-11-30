@@ -142,8 +142,30 @@ test("get-file saves nothing when the bytes are not what the board stored, or co
   assert.match(why(await get(answer(MP3, { "x-file-sha256": sha, "content-length": String(MAX_FILE_BYTES + 1) }))), /over the/);
   assert.match(why(await get(answer(MP3, { "x-file-sha256": sha, "content-length": String(MP3.length + 5) }))), /came short/);
   assert.match(why(await get(async () => new Response(null, { status: 404 }))), /only a file the owner attached/);
+  // Security's INFO on 3bd2e21c: with no content-length (a chunked answer), the size is judged on the bytes themselves.
+  const huge = Buffer.alloc(MAX_FILE_BYTES + 1); MP3.copy(huge);
+  assert.match(why(await get(answer(huge, { "x-file-sha256": createHash("sha256").update(huge).digest("hex") }))), /came as \d+ bytes/);
   assert.equal(existsSync(join(b.inbox, "x.mp3")), false);
   assert.equal((await get(answer(MP3, { "x-file-sha256": sha }))).ok, true);
+});
+
+// Security's R1 on 3bd2e21c: Node's fetch drops only authorization and cookie headers on a cross-origin redirect, not the probe's
+// CF-Access-Client-Id/Secret. So get-file never follows a redirect: the board answering 302 to another host gets a refusal, and the token
+// never goes there. The stand-in fetch follows a redirect as the real one does unless it is told redirect: "error".
+test("a redirect is never followed: the probe's Access headers never reach another host, and nothing is saved", async () => {
+  const b = board(), id = "a".repeat(20), sent = [];
+  const fetchImpl = async (url, init = {}) => {
+    sent.push({ host: new URL(url).host, headers: { ...init.headers } });
+    if (new URL(url).host !== "board.test") return new Response(MP3, { status: 200 });
+    if (init.redirect === "error") throw new TypeError("fetch failed: redirect mode is set to error");
+    if (init.redirect === "manual") return new Response(null, { status: 302, headers: { location: "https://elsewhere.example.test/x" } });
+    return fetchImpl("https://elsewhere.example.test/x", init); // "follow", fetch's default
+  };
+  const r = await getFile({ id, envFile: b.env, configPath: b.config, fetchImpl, settingsText: b.settingsText });
+  assert.match(why(r), /could not be reached/);
+  assert.deepEqual(sent.map((s) => s.host), ["board.test"], "only the board was asked");
+  assert.ok(!sent.some((s) => s.host !== "board.test" && Object.values(s.headers).includes(SECRET)), "the token went nowhere else");
+  assert.equal(existsSync(b.inbox) && existsSync(join(b.inbox, "x")), false);
 });
 
 test("a file up to the 90 MB limit is saved whole", async () => {
