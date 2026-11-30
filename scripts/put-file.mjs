@@ -17,7 +17,8 @@ import { homedir, userInfo } from "node:os";
 import { basename, dirname, extname, isAbsolute, join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { MAX_JSON_FILE_BYTES as MAX_FILE_BYTES, MAX_FILE_BYTES as MAX_RAW_BYTES, MEDIA_TYPES, PROBE_RAW_PATH } from "../worker/file-store.mjs"; // pictures and text go as base64 in JSON (POST /api/probe/file), so the JSON cap; a video or sound file goes raw (#C1440)
-import { loadEnv, accessHeaders, FETCH_TIMEOUT_MS } from "../collector/probe-board.mjs";
+import { loadEnv } from "../collector/probe-board.mjs";
+import { probeFetch, accessHeaders, FETCH_TIMEOUT_MS } from "./probe-fetch.mjs";
 import { runnableText } from "./hooks-check.mjs";
 
 export const TYPES = { ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp", ".pdf": "application/pdf", ".txt": "text/plain", ".md": "text/markdown", ".csv": "text/csv",
@@ -154,11 +155,11 @@ export async function putLocalFile({ path, envFile, configPath, name, fetchImpl 
     if (MEDIA_TYPES.includes(p.type)) {
       // #C1440: the bytes themselves, the type as content-type and the name in x-file-name, as the owner's page sends a video.
       const bytes = readFileSync(p.real);
-      res = await fetchImpl(`${c.base}${PROBE_RAW_PATH}`, { method: "POST", headers: { ...c.headers, "content-type": p.type, "x-file-name": encodeURIComponent(name ?? p.name), "content-length": String(bytes.length) },
-        redirect: "error", signal: AbortSignal.timeout(FETCH_TIMEOUT_MS * 30), body: bytes });
+      res = await probeFetch(c, PROBE_RAW_PATH, { method: "POST", headers: { "content-type": p.type, "x-file-name": encodeURIComponent(name ?? p.name), "content-length": String(bytes.length) },
+        timeoutMs: FETCH_TIMEOUT_MS * 30, body: bytes, fetchImpl });
     } else {
-      res = await fetchImpl(`${c.base}/api/probe/file`, { method: "POST", headers: c.headers, redirect: "error", signal: AbortSignal.timeout(FETCH_TIMEOUT_MS * 4),
-        body: JSON.stringify({ name: name ?? p.name, type: p.type, data: readFileSync(p.real).toString("base64") }) });
+      res = await probeFetch(c, "/api/probe/file", { method: "POST", timeoutMs: FETCH_TIMEOUT_MS * 4,
+        body: JSON.stringify({ name: name ?? p.name, type: p.type, data: readFileSync(p.real).toString("base64") }), fetchImpl });
     }
   } catch (e) { return no(`the board could not be reached (${String(e?.name ?? "error").slice(0, 40)})`); }
   let body = null; try { body = await res.json(); } catch { /* not JSON */ }

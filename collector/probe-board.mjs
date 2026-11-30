@@ -11,7 +11,9 @@ import { checkConfig, fullConfig, boardId, home } from "../scripts/config.mjs";
 import { kickMedia } from "./media-kick.mjs";
 
 export const SEND_TIMEOUT_MS = 25_000;  // two of them fit inside the ask job's limit (#C1208)
-export const FETCH_TIMEOUT_MS = 8_000;
+// #C1441: the timeout, the Access headers and the one fetch that carries them live in scripts/probe-fetch.mjs; re-exported here for the collector.
+import { probeFetch, FETCH_TIMEOUT_MS, accessHeaders } from "../scripts/probe-fetch.mjs";
+export { FETCH_TIMEOUT_MS, accessHeaders };
 
 export function loadEnv(path) {
   const out = {};
@@ -21,7 +23,6 @@ export function loadEnv(path) {
   }
   return out;
 }
-export const accessHeaders = (env) => ({ "cf-access-client-id": env.BOARD_SERVICE_TOKEN_ID, "cf-access-client-secret": env.BOARD_SERVICE_TOKEN_SECRET, "content-type": "application/json" });
 
 // The headless send that starts a turn in Manager's open session (brief "Spike result"): the line is a count and a batch id.
 export const sendArgs = (line) => [
@@ -46,7 +47,7 @@ export async function realSend(line, { claudePath = "claude", cwd, env = process
   }
 }
 
-const post = (fetchImpl, base, headers, path, body) => fetchImpl(`${base}${path}`, { method: "POST", headers, body: JSON.stringify(body ?? {}), redirect: "error", signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
+const post = (fetchImpl, base, headers, path, body) => probeFetch({ base, headers }, path, { method: "POST", body: JSON.stringify(body ?? {}), fetchImpl });
 
 // One ask: heartbeat + "anything for Manager?". If the store says send, run the send and report its exit code and text.
 export async function askJob({ base, headers, fetchImpl = fetch, send = realSend, log = () => {} }) {
@@ -88,7 +89,7 @@ export async function liveJob({ base, headers, productUrl, fetchImpl = fetch, lo
 // The owners' dispatch (#C821): read the store's view, write dispatch.json and dispatch-state.json for the role watches. `dir` is
 // <stateDir>/<board>; roster and lead come from the team's board.config.json.
 export async function dispatchJob({ base, headers, fetchImpl = fetch, dir, roster, lead, ceiling, reviewers = null, pairFolder = "", repoPath = "", pairCovers = undefined, now = Date.now, log = () => {} }) {
-  const r = await fetchImpl(`${base}/api/view`, { method: "GET", headers, redirect: "error", signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
+  const r = await probeFetch({ base, headers }, "/api/view", { method: "GET", fetchImpl });
   if (!r.ok) throw new Error(`view answered ${r.status}`);
   const view = await r.json();
   // #C1013: a pair built and waiting for the install covers the cards it descends from: no build turn for them. No pairFolder: nothing skipped.

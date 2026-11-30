@@ -18,6 +18,7 @@ import { fillRepoWords } from "./repo-words.mjs";
 import { createHash } from "node:crypto";
 import { runChild, startRun, JOBS } from "./probe-run.mjs";
 import { loadEnv, accessHeaders, FETCH_TIMEOUT_MS } from "./probe-board.mjs";
+import { probeFetch } from "../scripts/probe-fetch.mjs";
 import { prepareStoreState } from "./store-cards.mjs";
 import { resolveKnobs, KNOBS } from "../worker/knobs.mjs";
 import { truthJob, gatherFacts, pairsFromConfig } from "./truth-check.mjs";
@@ -49,7 +50,7 @@ export function evidenceWrites(state, job) {
   return out;
 }
 
-const post = (fetchImpl, base, headers, body) => fetchImpl(`${base}/api/probe/evidence`, { method: "POST", headers, body: JSON.stringify(body), redirect: "error", signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
+const post = (fetchImpl, base, headers, body) => probeFetch({ base, headers }, "/api/probe/evidence", { method: "POST", body: JSON.stringify(body), fetchImpl });
 
 // Posts every write, POST_CONCURRENCY at a time (#C996: 122 posts one after another took 15 to 20 s of a run); a refusal (422) of one key is
 // logged and the rest still go, any other failure stops the run (the posts already under way finish, none new starts, and the error carries
@@ -128,7 +129,7 @@ export const defaultTreeSha = () => { const s = execFileSync("git", ["-C", join(
 export async function readDeploy({ base, headers, fetchImpl = fetch, treeSha = defaultTreeSha, log = () => {} }) {
   let worker = "";
   try {
-    const r = await fetchImpl(`${base}/api/probe/build`, { headers, redirect: "error", signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
+    const r = await probeFetch({ base, headers }, "/api/probe/build", { fetchImpl });
     if (!r.ok) log(`deploy: the Worker's build answered ${r.status}`);
     else { const s = (await r.json())?.sha; if (typeof s === "string" && FULL_SHA.test(s)) worker = s; else log("deploy: the Worker does not say which commit it was deployed from"); }
   } catch (e) { log(`deploy: the Worker's build is unreadable (${String(e.message).slice(0, 60)})`); }
@@ -300,7 +301,7 @@ export async function actionsUsageStep({ base, headers, fetchImpl, origConfig, s
     let seen = {};
     try { const s = JSON.parse(read(file)); if (s && typeof s === "object" && !Array.isArray(s)) seen = s; } catch { /* first run */ }
     const post = async (row) => {
-      const r = await fetchImpl(`${base}/api/probe/usage`, { method: "POST", headers, body: JSON.stringify(row), redirect: "error", signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
+      const r = await probeFetch({ base, headers }, "/api/probe/usage", { method: "POST", body: JSON.stringify(row), fetchImpl });
       if (!r.ok) log(`actions usage ${row.day} answered ${r.status}`);
       return r.ok;
     };
@@ -319,7 +320,7 @@ export async function truthStep({ base, headers, fetchImpl = fetch, origConfig, 
     try { c = JSON.parse(read(origConfig))?.collector; } catch { log("truth: the board config could not be read"); return null; }
     if (!plain(c) || (!c.repoPath && !(Array.isArray(c.repos) && c.repos.length))) { log("truth: the board config names no repository"); return null; }
     if (!plain(state?.cards)) { log("truth: the state has no cards"); return null; }
-    const r = await fetchImpl(`${base}/api/probe/readings`, { headers, redirect: "error", signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
+    const r = await probeFetch({ base, headers }, "/api/probe/readings", { fetchImpl });
     if (!r.ok) { log(`truth: the readings answered ${r.status}`); return null; }
     const readings = (await r.json())?.readings;
     if (!Array.isArray(readings)) { log("truth: the readings answer has no list"); return null; }

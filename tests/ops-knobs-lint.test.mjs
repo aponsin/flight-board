@@ -119,7 +119,7 @@ export const FIXED = {
   "scripts/board-land.mjs:HOLDS_FRESH_MS": "decides who may land: a hold's freshness",
   "worker/state-worker.mjs:RATE_MS": "protects the KV write rate",
   "worker/state-worker.mjs:WAKE_RATE_MS": "protects the KV write rate",
-  "collector/probe-board.mjs:FETCH_TIMEOUT_MS": "derived from the job limit and the tails",
+  "scripts/probe-fetch.mjs:FETCH_TIMEOUT_MS": "derived from the job limit and the tails (#C1441 moved it beside probeFetch; collector/probe-board.mjs re-exports it)",
   "collector/probe-run.mjs:OUTER_EXTRA_SEC": "the launchd alarm's margin over the job limit",
   "collector/probe-evidence.mjs:POST_TAIL_SEC": "derived from the job limit",
   "collector/probe-evidence.mjs:LATE_TAIL_SEC": "derived from the job limit",

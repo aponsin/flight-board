@@ -6,7 +6,7 @@
 // write only takes a card whose word is empty. Pure over an injected `git(args) -> text` per repository.
 import { execFileSync } from "node:child_process";
 import { homedir } from "node:os";
-import { FETCH_TIMEOUT_MS } from "./probe-board.mjs";
+import { probeFetch } from "../scripts/probe-fetch.mjs";
 import { boardIdsOf } from "./board-id.mjs";
 
 // The Board-Id trailers of a git log output: each message ends at RECORD_END and is read as git reads it (the last paragraph, #C1166).
@@ -51,7 +51,7 @@ export async function fillRepoWords({ cards, repos, base, headers, fetchImpl = f
       try { return boardIdsFromGit(gitIn(expandHome(r.path)), { remote: r.remote ?? "origin", main: r.mainBranch ?? "main" }); } catch { log(`repo words: ${String(r.name).slice(0, 40)} could not be read from git`); return null; }
     };
     for (const w of repoWordsToFill(cards, repos, idsFor)) {
-      const r = await fetchImpl(`${base}/api/probe/card-repo`, { method: "POST", headers, body: JSON.stringify(w), redirect: "error", signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
+      const r = await probeFetch({ base, headers }, "/api/probe/card-repo", { method: "POST", body: JSON.stringify(w), fetchImpl });
       if (r.ok) posted++; else log(`repo word for ${w.id} answered ${r.status}`);
     }
     if (posted) log(`repo words: ${posted} card(s) given their repository`);

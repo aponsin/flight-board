@@ -15,7 +15,7 @@ import { closeSync, mkdirSync, openSync, readFileSync, realpathSync, writeSync }
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ID, MAX_FILE_BYTES } from "../worker/file-store.mjs";
-import { FETCH_TIMEOUT_MS } from "../collector/probe-board.mjs";
+import { probeFetch, FETCH_TIMEOUT_MS } from "./probe-fetch.mjs";
 import { configAddress, credentials, ownerConfigs, settingsFile } from "./put-file.mjs";
 
 const no = (reason) => ({ ok: false, reason });
@@ -70,7 +70,7 @@ export async function getFile({ id, envFile, configPath, out, fetchImpl = fetch,
   const c = credentials(envFile, { address });
   if (!c.ok) return c;
   let res;
-  try { res = await fetchImpl(`${c.base}/api/probe/file/${id}`, { headers: c.headers, redirect: "error", signal: AbortSignal.timeout(FETCH_TIMEOUT_MS * 30) }); }
+  try { res = await probeFetch(c, `/api/probe/file/${id}`, { timeoutMs: FETCH_TIMEOUT_MS * 30, fetchImpl }); }
   catch (e) { return no(`the board could not be reached (${String(e?.name ?? "error").slice(0, 40)})`); }
   if (res.status === 404) return no("the board has no such file for it: only a file the owner attached to a message or reply in the last 30 days");
   if (!res.ok) return no(`the board answered ${res.status}`);

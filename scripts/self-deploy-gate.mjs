@@ -83,11 +83,11 @@ export function gateVerdict({ commit, tip, notes, current, descends, skipInstall
 }
 
 // The Worker's deployed BUILD_SHA from Cloudflare: GET /accounts/<id>/workers/scripts/<name>/settings, the plain_text binding BUILD_SHA. null on anything
-// else (no token, a failed call, no such binding). Nothing here is printed.
+// else (no token, a failed call, no such binding). Nothing here is printed. #C1441's lint: the Cloudflare token never follows a redirect.
 export async function currentBuildSha({ accountId, token, script, fetchFn = fetch }) {
   try {
     if (!/^[0-9a-f]{32}$/.test(String(accountId)) || !token || !/^[A-Za-z0-9._-]{1,100}$/.test(String(script))) return null;
-    const res = await fetchFn(`https://api.cloudflare.com/client/v4/accounts/${accountId}/workers/scripts/${script}/settings`, { headers: { authorization: `Bearer ${token}` } });
+    const res = await fetchFn(`https://api.cloudflare.com/client/v4/accounts/${accountId}/workers/scripts/${script}/settings`, { headers: { authorization: `Bearer ${token}` }, redirect: "error" });
     if (!res.ok) return null;
     const body = await res.json();
     const b = (body?.result?.bindings ?? []).find((x) => x && x.name === "BUILD_SHA" && x.type === "plain_text");

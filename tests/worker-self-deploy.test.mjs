@@ -229,7 +229,7 @@ test("currentBuildSha reads the plain_text BUILD_SHA binding with the token; any
   assert.equal(await currentBuildSha({ accountId: account, token: "tok-12345678", script: "flight-board-store", fetchFn: fetchOf(body) }), A);
   assert.equal(calls[0].url, `https://api.cloudflare.com/client/v4/accounts/${account}/workers/scripts/flight-board-store/settings`);
   assert.equal(calls[0].init.headers.authorization, "Bearer tok-12345678");
-  const nope = async (over) => currentBuildSha({ accountId: account, token: "tok-12345678", script: "flight-board-store", fetchFn: fetchOf({ result: { bindings: [] } }), ...over });
+  assert.equal(calls[0].init.redirect, "error", "#C1441: the Cloudflare token never follows a redirect");  const nope = async (over) => currentBuildSha({ accountId: account, token: "tok-12345678", script: "flight-board-store", fetchFn: fetchOf({ result: { bindings: [] } }), ...over });
   assert.equal(await nope({}), null, "no such binding");
   assert.equal(await nope({ fetchFn: fetchOf({}, 403) }), null, "a failed call");
   assert.equal(await nope({ fetchFn: fetchOf({ result: { bindings: [{ type: "plain_text", name: "BUILD_SHA", text: "short" }] } }) }), null, "not a full sha");

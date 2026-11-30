@@ -4,7 +4,7 @@
 // Everything here is plain functions and one fetch; no secrets are written.
 import { mkdirSync, writeFileSync, readFileSync, readdirSync, rmSync, copyFileSync, existsSync, renameSync, chmodSync } from "node:fs";
 import { join, dirname, basename } from "node:path";
-import { FETCH_TIMEOUT_MS } from "./probe-board.mjs";
+import { probeFetch } from "../scripts/probe-fetch.mjs";
 import { STORE_CARDS_FILE } from "./state-schema.mjs";
 import { BOARD_ID } from "../scripts/config.mjs";
 import { isBoardRepo } from "./pairs.mjs";
@@ -42,7 +42,7 @@ export async function storeCards(opts) { return (await storeRead(opts)).cards; }
 // The cards and the stack switch of one read of the view. The switch rows are { repo, stack: true|false } ("board": the team's own repository, "" in the
 // probe's repository map); a view from before the switch has none, which reads as off.
 export async function storeRead({ base, headers, fetchImpl = fetch }) {
-  const r = await fetchImpl(`${base}/api/view`, { headers, redirect: "error", signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
+  const r = await probeFetch({ base, headers }, "/api/view", { fetchImpl });
   if (!r.ok) throw new Error(`view answered ${r.status}`);
   const v = await r.json();
   if (!Array.isArray(v?.cards)) throw new Error("view has no cards");

@@ -11,6 +11,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { waitsFor } from "../scripts/media-tools.mjs";
 import { resolveKnobs } from "../worker/knobs.mjs";
+import { probeFetch } from "../scripts/probe-fetch.mjs";
 
 export const MEDIA_SCRIPT = fileURLToPath(new URL("../scripts/media-text.mjs", import.meta.url));
 
@@ -36,7 +37,7 @@ export async function kickMedia({ base, headers, fetchImpl = fetch, dir, configP
   // A run lists at most five files (the Worker's pendingMedia), each within its limit, plus its reads and posts.
   const lock = readLock(lockPath, read);
   if (lock && isAlive(lock.pid) && now() - lock.at < 5 * limitMs + 120_000) return { started: false, why: `a run is going (pid ${lock.pid})` };
-  const r = await fetchImpl(`${base}/api/probe/media`, { method: "GET", headers, redirect: "error", signal: AbortSignal.timeout(fetchTimeoutMs) });
+  const r = await probeFetch({ base, headers }, "/api/probe/media", { method: "GET", ...(fetchTimeoutMs ? { timeoutMs: fetchTimeoutMs } : {}), fetchImpl });
   if (!r.ok) throw new Error(`media list answered ${r.status}`);
   const files = (await r.json())?.files;
   const ready = (Array.isArray(files) ? files : []).filter((f) => typeof f?.type === "string" && canMake(f.type));

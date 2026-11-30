@@ -20,7 +20,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { configAddress, credentials } from "./put-file.mjs";
 import { TOOLS, MODEL, kindOf, waitsFor } from "./media-tools.mjs";
-import { FETCH_TIMEOUT_MS } from "../collector/probe-board.mjs";
+import { probeFetch, FETCH_TIMEOUT_MS } from "./probe-fetch.mjs";
 import { FRAMES_MAX, FRAME_MAX_BYTES, TRANSCRIPT_MAX } from "../worker/file-store.mjs";
 import { resolveKnobs } from "../worker/knobs.mjs";
 
@@ -121,7 +121,7 @@ export async function runOnce({ envFile, configPath, fetchImpl = fetch, derive =
   if (!address.ok) return { ok: false, lines: [`MEDIA FAILED: ${address.reason}`] };
   const c = credentials(envFile, { address });
   if (!c.ok) return { ok: false, lines: [`MEDIA FAILED: ${c.reason}`] };
-  const get = (path, init = {}) => fetchImpl(`${c.base}${path}`, { ...init, headers: { ...c.headers, ...init.headers }, redirect: "error", signal: AbortSignal.timeout(FETCH_TIMEOUT_MS * 8) });
+  const get = (path, init = {}) => probeFetch(c, path, { method: init.method, body: init.body, headers: init.headers, timeoutMs: FETCH_TIMEOUT_MS * 8, fetchImpl });
   let list;
   try { const r = await get("/api/probe/media"); if (!r.ok) return { ok: false, lines: [`MEDIA FAILED: the board answered ${r.status}`] }; list = (await r.json())?.files; }
   catch (e) { return { ok: false, lines: [`MEDIA FAILED: the board could not be reached (${short(e?.name)})`] }; }
