@@ -2,7 +2,7 @@
 // logged (rule, card, who, time) and returned, nothing is written. `db` is a D1 binding (or tests/helpers/d1-sqlite.mjs).
 import { pausedDepLanded, PAUSE_DEP_END, openDecisionHolds, DECISION_ROW, decisionRowKept, rcOffWakes, RC_OFF_CARD, landedUnbuilt, reviewLateWakes, REVIEW_LATE_MARK, reworkTriggered, signoffClears, reviewHoldRole, staleCopies, COPY_CARD, E2E_CARD, TRUTH_CARD, truthWake, e2eWake, e2eWakeLine, staleMsOf, holdEndRefusal, autoHoldEnd, heldWakes, endedHolds, holdWords, phaseMedians, slowWakes, SLOW_ROW_END, outOfOrderWork, ORDER_ROW_END, askRefusal, cardWriteRefusal, closeRefusal, withdrawRefusal, outdatedRefusal, replacedByNum, answerShapeRefusal, messageExtrasRefusal, listWriteRefusal, evidenceRefusal, liveNow, historyRows, whoForPhase, PHASES, stalledWaits, stallMsOf, shipSlowMsOf, quotaHold, postedFreshMsOf, copyStaleMsOf, landedUnbuiltMsOf, holdNoEndMsOf, autoCloseMsOf, quotaOutPctOf, stepRefusal, stackSwitchRefusal, reviewClaimRefusal, queueWriteRefusal, queueMoveRefusal, pullOutRefusal, groupMoveRefusal, groupRenameRefusal, moveToGroupRefusal, slugOfName, groupPastBuild, slotKeyOf, SLOT_PREFIX, hasPlace, groupCompare, orderListOf, agentRank, isRework, startedGroupSet, groupOf, queueRank, dependsNotLive, ASK_PARTS, ASK_OPTIONAL_PARTS, APPROVE, PROBE_CARD_ID, PROBE_CARD_ID_MAX, isBoardCard, typedOther, zTimeRefusal, inlineListRefusal, installWaitStep, INSTALL_WAIT, movedOnAsks, AUTO_CLOSED_BY, DONE_EVIDENCE, AGENT_STALL, agentStallRow, agentStallOf, raisedIssues, unexplainedStepBack, issueTotal, REASON_COUNTER, sweepAsk, SWEEP_TITLE } from "./board-rules.mjs";
 import { classifySend, nudgeLine, shouldSend, wakeStatus, shouldTellOwner, wakeLimits } from "./wake-rules.mjs";
-import { readFiles, screenshotsRefusal, parseShot, derivedFor } from "./file-store.mjs";
+import { readFiles, screenshotsRefusal, parseShot, derivedFor, SAVE_COMMAND } from "./file-store.mjs";
 import { noteShip, readShips } from "./compat-ships.mjs";
 import { readUsage } from "./compat-usage.mjs";
 import { mtDayTime } from "./team-time.mjs";
@@ -1211,10 +1211,11 @@ export async function takeInbox(db, now) {
     const by = new Map();
     for (let i = 0; i < rows.length; i += 90) {
       const ids = rows.slice(i, i + 90).map((r) => r.id);
-      const found = (await db.prepare(`SELECT l.ref_id, f.id, f.name, f.type, f.size FROM file_links l JOIN files f ON f.id = l.file_id WHERE l.ref_kind = ? AND l.ref_id IN (${ids.map(() => "?").join(", ")}) ORDER BY l.ref_id, l.pos`).bind(kind, ...ids).all()).results;
+      const found = (await db.prepare(`SELECT l.ref_id, f.id, f.name, f.type, f.size, f.added_by FROM file_links l JOIN files f ON f.id = l.file_id WHERE l.ref_kind = ? AND l.ref_id IN (${ids.map(() => "?").join(", ")}) ORDER BY l.ref_id, l.pos`).bind(kind, ...ids).all()).results;
       // #C1433: a voice note, video or HEIC picture also carries what the Mac made of it (transcript, frames), or pending / failed.
       const derived = await derivedFor(db, found);
-      for (const f of found) (by.get(f.ref_id) ?? by.set(f.ref_id, []).get(f.ref_id)).push({ id: f.id, name: f.name, type: f.type, size: f.size, fetch: `/_blob/${f.id}`, ...(derived.get(f.id) ?? {}) });
+      // #C1438: a file the owner added also names the command that saves it on the Mac (scripts/get-file.mjs, into the inbox folder).
+      for (const f of found) (by.get(f.ref_id) ?? by.set(f.ref_id, []).get(f.ref_id)).push({ id: f.id, name: f.name, type: f.type, size: f.size, fetch: `/_blob/${f.id}`, ...(f.added_by === "owner" ? { save: `${SAVE_COMMAND} ${f.id}` } : {}), ...(derived.get(f.id) ?? {}) });
     }
     for (const r of rows) r.files = by.get(r.id) ?? [];
   };

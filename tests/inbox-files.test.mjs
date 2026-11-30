@@ -21,7 +21,8 @@ test("a message with an image lists it in the inbox: id, name, type, size and th
   const plain = await postMessage(db, T + 2000, "owner", { thread_id: "c-one", body: "no picture here" });
   const got = await takeInbox(db, T + 3000);
   const a = got.messages.find((m) => m.id === withImg.id), b = got.messages.find((m) => m.id === plain.id);
-  assert.deepEqual(a.files, [{ id: img.id, name: "image.png", type: "image/png", size: 11, fetch: `/_blob/${img.id}` }]);
+  // Restated by #C1438: a file the owner added also carries save, the command that saves it on the Mac.
+  assert.deepEqual(a.files, [{ id: img.id, name: "image.png", type: "image/png", size: 11, fetch: `/_blob/${img.id}`, save: `node scripts/get-file.mjs --config <the board config> --env <the probe's env file> ${img.id}` }]);
   assert.deepEqual(b.files, []);
 });
 

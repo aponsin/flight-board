@@ -214,6 +214,16 @@ export async function isPendingMedia(db, now, id) {
   return await db.prepare(`SELECT f.id, f.name, f.type, f.size FROM files f WHERE f.id = ? AND ${PENDING}`).bind(id, now - DERIVE_DAYS * 864e5).first();
 }
 
+// #C1438 (agent-fetches-attachment: on 11-30 the owner attached two MP3s for a site's videos and no agent could get the bytes): the probe may
+// read a file to save it on the Mac (scripts/get-file.mjs) only when the owner added it, attached it to a message or a reply, in the last
+// SAVE_DAYS days, asked for by its id. Never an agent's file, a file nothing links to, or an older one; the probe still cannot list files.
+const SAVE_DAYS = 30;
+export const SAVE_COMMAND = "node scripts/get-file.mjs --config <the board config> --env <the probe's env file>";
+export async function ownerAttachment(db, now, id) {
+  if (!ID.test(id ?? "")) return null;
+  return await db.prepare("SELECT f.id, f.name, f.type, f.size, f.sha256 FROM files f WHERE f.id = ? AND f.added_by = 'owner' AND f.added_at > ? AND EXISTS (SELECT 1 FROM file_links l WHERE l.file_id = f.id)").bind(id, now - SAVE_DAYS * 864e5).first();
+}
+
 // The Mac's result for one pending file: { transcript?: text, frames?: [base64 JPEG], failed?: why }. Frames are stored with
 // putFile's own rules (type sniffed, the agents' daily cap); the rows go in one batch, so a file is derived whole or not at all.
 export async function putDerived(ctx, id, body) {

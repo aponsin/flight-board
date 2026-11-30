@@ -286,7 +286,8 @@ test("read_inbox carries a voice note's words, a video's stills, pending until t
   assert.equal(byId[memo].transcript, "Ship it on Friday."); assert.equal(byId[memo].pending, undefined);
   assert.equal(byId[clip].pending, true);
   assert.equal(byId[quiet].failed, "no words were heard");
-  assert.deepEqual(Object.keys(byId[png]).sort(), ["fetch", "id", "name", "size", "type"], "a PNG carries nothing new");
+  // Restated by #C1438: a file the owner added also carries save (the command that saves it on the Mac); a PNG still carries no transcript, frames or pending.
+  assert.deepEqual(Object.keys(byId[png]).sort(), ["fetch", "id", "name", "save", "size", "type"], "a PNG carries nothing of the media run");
   const desc = (await import("../worker/board-worker.mjs")).TOOLS?.find?.((t) => t.name === "read_inbox")?.description ?? readFileSync(new URL("../worker/board-worker.mjs", import.meta.url), "utf8");
   assert.match(desc, /transcript/); assert.match(desc, /scripts\/media-text\.mjs/);
 });

@@ -21,7 +21,8 @@ const BARE = /^\d[\d_.e*+\-/() ]*$/;
 // bare constant of the same name in another file is NOT exempt, and an entry that names no bare constant in its file fails the test below (a dead entry).
 export const FIXED = {
   "worker/file-store.mjs:DERIVE_DAYS": "how far back the probe's token may read the owner's voice notes, videos and HEIC pictures for scripts/media-text.mjs (7 days, #C1433): a bound on what the probe can read, decided with Security, not a cadence to tune",
-  "worker/compat-ships.mjs:FRESH_MS": "a sanity bound on a posted time (30 days)",
+  "worker/file-store.mjs:SAVE_DAYS": "how far back the probe's token may read a file the owner attached, for scripts/get-file.mjs to save on the Mac (30 days, #C1438): a bound on what the probe can read, for Security to judge, not a cadence to tune",
+  "worker/compat-ships.mjs:FRESH_MS":"a sanity bound on a posted time (30 days)",
   "worker/board-rules.mjs:ACTIVITY_SKEW_MS": "how far ahead of now a session's lastActivityAt may read and still count as activity (5 min, #C1143): a clock-skew tolerance and a sanity bound on a time the probe wrote, not a cadence",
   "worker/probe-jobs.mjs:LAND_TIP_SEC": "the land job's per-tip budget: tied to the job's limit, which launchd's plist holds, and to LAND_REPORT_FRESH_MS (tests/ship-lane-per-repo.test.mjs); changing it needs an owner install",
   // #C1113 slice 2: four that are not operating numbers.
