@@ -4,7 +4,7 @@
 // last printed, wake-seen.json), nothing else, and stops by itself before the Monitor's 30 minutes are up. Its
 // heartbeat (wake-watch.alive.json) is what the lead's Stop hook looks at to ask for a re-arm. Nothing here reads the board
 // or the transcript: counters and times only.
-import { readFileSync, realpathSync, unlinkSync, existsSync } from "node:fs";
+import { readFileSync, realpathSync, unlinkSync, existsSync, writeSync } from "node:fs";
 import { spawn } from "node:child_process";
 import { join } from "node:path";
 import { homedir } from "node:os";
@@ -158,6 +158,22 @@ export function endWatch(dir, pid = process.pid) {
   } catch { /* none, or not ours */ }
 }
 
+// #C1435 (11-30: Designer's --pinned watch wrote dispatch-seen and dispatch-woken, then console.log(line) and process.exit(0); on macOS a write
+// to a pipe is asynchronous, so the line was dropped and Designer never saw the #C1433 review): every line the watch prints before it exits
+// goes through sayLine, a synchronous write of the whole line to the fd (1 stdout, 2 stderr). A pipe opened non-blocking answers EAGAIN
+// while it is full; the write waits a millisecond and goes on, for up to about five seconds, so the reader gets every byte before exit.
+const PAUSE = new Int32Array(new SharedArrayBuffer(4));
+export function sayLine(text, fd = 1, write = writeSync, maxWaits = 5000) {
+  const buf = Buffer.from(`${text}\n`);
+  let off = 0, waits = 0;
+  while (off < buf.length) {
+    try { off += write(fd, buf, off, buf.length - off); waits = 0; }
+    catch (e) { if (e?.code !== "EAGAIN" || ++waits > maxWaits) return false; Atomics.wait(PAUSE, 0, 0, 1); }
+  }
+  return true;
+}
+export const sayErr = (text) => sayLine(text, 2);
+
 // Another watch alive: a fresh heartbeat of another process that still exists.
 export function otherWatchAlive(dir, now, pid = process.pid) {
   try {
@@ -179,16 +195,16 @@ if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToP
     let recent = [], first = true;
     for (;;) {
       const launch = pinnedLaunch({ settingsText: settingsNow(), installRoot, self: fileURLToPath(import.meta.url) });
-      if (launch.why) { console.error(first ? `wake-watch: --pinned: ${launch.why}; nothing armed` : `wake-watch: --pinned: ${launch.why}; the watch ends, arm it again by hand`); process.exit(1); }
+      if (launch.why) { sayErr(first ? `wake-watch: --pinned: ${launch.why}; nothing armed` : `wake-watch: --pinned: ${launch.why}; the watch ends, arm it again by hand`); process.exit(1); }
       first = false;
       const ended = await new Promise((resolve) => {
         current = spawn(process.execPath, [launch.file, ...process.argv.slice(2).filter((a) => a !== "--pinned")], { stdio: "inherit", env: { ...process.env, [FOLLOW_ENV]: "1" } });
         current.on("exit", (code, signal) => resolve({ code, signal }));
-        current.on("error", (e) => { console.error(`wake-watch: --pinned: could not start the pinned copy: ${e.message}`); resolve({ error: e }); });
+        current.on("error", (e) => { sayErr(`wake-watch: --pinned: could not start the pinned copy: ${e.message}`); resolve({ error: e }); });
       });
       current = null;
       const step = followStep(ended, recent, Date.now());
-      if (!step.again) { if (step.why) console.error(`wake-watch: --pinned: ${step.why}`); process.exit(step.code); }
+      if (!step.again) { if (step.why) sayErr(`wake-watch: --pinned: ${step.why}`); process.exit(step.code); }
       recent = step.recent;
     }
   }
@@ -198,9 +214,9 @@ if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToP
     const raw = JSON.parse(readFileSync(process.argv[at + 1], "utf8"));
     if (at < 0 || checkConfig(raw).length) throw new Error("bad config");
     config = fullConfig(raw);
-  } catch { console.error("wake-watch: no usable --config"); process.exit(1); }
+  } catch { sayErr("wake-watch: no usable --config"); process.exit(1); }
   const id = boardId(config);
-  if (!id) { console.error("wake-watch: the config has no board link"); process.exit(1); }
+  if (!id) { sayErr("wake-watch: the config has no board link"); process.exit(1); }
   const dir = join(home(config.gate.stateDir), id), start = Date.now();
   const ri = process.argv.indexOf("--role");
   if (ri > 0) {
@@ -208,9 +224,9 @@ if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToP
     // timeout. It blocks, beating its pid file, until the probe dispatches a card to the role; it prints that DISPATCH line and
     // exits, and the exit wakes the idle session. Roster roles other than the lead only.
     const role = process.argv[ri + 1];
-    if (!process.argv.includes("--once") || !config.roster.includes(role) || role === config.gate.managerRole) { console.error("wake-watch: --role <a roster role other than the lead> --once"); process.exit(1); }
+    if (!process.argv.includes("--once") || !config.roster.includes(role) || role === config.gate.managerRole) { sayErr("wake-watch: --role <a roster role other than the lead> --once"); process.exit(1); }
     const pidFile = join(dir, dispatchPidFile(role));
-    if (dispatchWatchAlive(pidFile, start) && (() => { try { return JSON.parse(readFileSync(pidFile, "utf8")).pid !== process.pid; } catch { return false; } })()) { console.log(`wake-watch: ${role}'s watch is already running; nothing to arm`); process.exit(0); }
+    if (dispatchWatchAlive(pidFile, start) && (() => { try { return JSON.parse(readFileSync(pidFile, "utf8")).pid !== process.pid; } catch { return false; } })()) { sayLine(`wake-watch: ${role}'s watch is already running; nothing to arm`); process.exit(0); }
     const stop = () => { try { if (JSON.parse(readFileSync(pidFile, "utf8")).pid === process.pid) unlinkSync(pidFile); } catch { /* none, or not ours */ } };
     // #C1158: the install this watch runs from, and the settings file whose Stop hook entry pins the install to be on.
     const own = installShaOf(realpathSync(fileURLToPath(import.meta.url)));
@@ -222,18 +238,18 @@ if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToP
       try { got = watchLook(dir, role, own, settingsText, Date.now(), process.pid); } catch { /* try again next time */ }
       // #C1240: under a --pinned launcher a moved pin ends this copy quietly, so the launcher starts the new pin's copy and nobody is woken for it.
       if (got?.stale && process.env[FOLLOW_ENV] === "1") { stop(); process.exit(STALE_EXIT); }
-      if (got) { console.log(got.line); stop(); process.exit(0); }
+      if (got) { sayLine(got.line); stop(); process.exit(0); }
     };
     for (const sig of ["SIGTERM", "SIGINT", "SIGHUP"]) process.on(sig, () => { stop(); process.exit(0); });
     look();
     setInterval(look, POLL_MS);
   } else {
-  if (otherWatchAlive(dir, start)) { console.log("wake-watch: another watch is already running; nothing to arm"); process.exit(0); }
+  if (otherWatchAlive(dir, start)) { sayLine("wake-watch: another watch is already running; nothing to arm"); process.exit(0); }
   const loop = () => {
     const now = Date.now();
     let line = null;
     try { line = tick(dir, now, process.pid, config.roster, config.gate.managerRole); } catch { /* a file that can't be written this time: the next look tries again */ }
-    if (line) console.log(line);
+    if (line) sayLine(line);
     if (now - start >= MAX_RUN_MS) { endWatch(dir); process.exit(0); }
   };
   for (const sig of ["SIGTERM", "SIGINT", "SIGHUP"]) process.on(sig, () => { endWatch(dir); process.exit(0); });
