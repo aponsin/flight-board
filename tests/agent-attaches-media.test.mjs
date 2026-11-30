@@ -122,6 +122,26 @@ test("put-file: a spoofed video is refused by the Worker; the path rules hold fo
   assert.match(why(await put(b.f("renders/take.mov", SAMPLE[".mov"], 0o600), never)), /owner only/);
 });
 
+// Security's R1 on 81941d3b (as #C1438's): Node's fetch drops only authorization and cookie on a cross-origin redirect, not the probe's
+// CF-Access-Client-Id/Secret. So put-file never follows a redirect, on the raw branch (a video) and the JSON branch (a picture) alike.
+test("put-file never follows a redirect, raw or JSON: the probe's Access headers never reach another host", async () => {
+  const b = board();
+  for (const [name, bytes] of [["renders/r.mp4", SAMPLE[".mp4"]], ["renders/r.png", PNG]]) {
+    const sent = [];
+    const fetchImpl = async (url, init = {}) => {
+      sent.push({ host: new URL(url).host, headers: { ...init.headers } });
+      if (new URL(url).host !== "board.test") return new Response(JSON.stringify({ ok: true, id: "a".repeat(20) }), { status: 200 });
+      if (init.redirect === "error") throw new TypeError("fetch failed: redirect mode is set to error");
+      if (init.redirect === "manual") return new Response(null, { status: 307, headers: { location: "https://elsewhere.example.test/x" } });
+      return fetchImpl("https://elsewhere.example.test/x", init); // "follow", fetch's default
+    };
+    const r = await putLocalFile({ path: b.f(name, bytes), envFile: b.env, configPath: b.config, fetchImpl, settingsText: b.settingsText });
+    assert.match(why(r), /could not be reached/, name);
+    assert.deepEqual(sent.map((s) => s.host), ["board.test"], `${name}: only the board was asked`);
+    assert.ok(!sent.some((s) => s.host !== "board.test" && Object.values(s.headers).includes(SECRET)), `${name}: the token went nowhere else`);
+  }
+});
+
 test("the size edge: a video or sound file up to 90 MB, a picture or text still up to 15 MB", () => {
   const roots = ["/r"], realpath = (p) => p;
   const stat = (size) => () => ({ isFile: () => true, mode: 0o644, nlink: 1, size });
@@ -158,6 +178,8 @@ test("a post with files on a card thread is meant for the owner, so the agent-no
   await env.DB.prepare("INSERT INTO cards (id, num, title, summary, track, created_at, updated_at) VALUES ('render-card', 1, 'A render', 's', 'product', 1, 1)").run();
   assert.notEqual(await agentNoteRefusal(env.DB, NOW, "Mainsite", { thread_id: "render-card", body: "note" }, "shared"), null, "a plain note there is refused");
   assert.equal(await agentNoteRefusal(env.DB, NOW, "Mainsite", { thread_id: "render-card", body: "watch these", files: ["aaaaaaaaaaaaaaaaaaaa"] }, "shared"), null);
+  // Security's INFO (a) on 81941d3b: an empty files list carries nothing, so it is a plain note and still refused there.
+  assert.notEqual(await agentNoteRefusal(env.DB, NOW, "Mainsite", { thread_id: "render-card", body: "note", files: [] }, "shared"), null);
 });
 
 test("the post tool says how: files, and put-file for a video or sound file", () => {
