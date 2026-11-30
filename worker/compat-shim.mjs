@@ -4,7 +4,7 @@
 // it in the page under the response's nonce; tests/compat-shim.test.mjs runs this very text in a vm.
 //   use("db")      collection(name).onSnapshot(next, err) -> unsubscribe;  doc(path).set | update | delete -> promise
 //   use("mcp")     watchTool(server, tool, args, onEvent, {refetchInterval}) delivers the probe document the way the old state tool did
-//   use("assets")  upload(file, {type}) -> {id, contentType, sizeBytes}: POST /api/files (#C726 C1); a refusal rejects with
+//   use("assets")  upload(file, {type}) -> {id, contentType, sizeBytes}: POST /api/files/raw (#C726 C1; raw bytes since #C1433); a refusal rejects with
 //                  {code}: too_large, unsupported_type, quota_or_state, store_unavailable, or the store's rule.
 //                  Null while FILES_ON is false (until the answer and message routes take files)
 //   use("downloads") save({filename, data}) saves a Blob through the browser's own download (an <a download> click)
@@ -103,24 +103,16 @@ export const COMPAT_SHIM = String.raw`(function () {
   // the page has no assets handle, so nothing is uploaded that a refused answer would leave behind. Saving works either way.
   var FILES_ON = true;
   var CODES = { "file-too-large": "too_large", "file-type": "unsupported_type", "file-content": "unsupported_type", "file-quota": "quota_or_state", "file-quota-daily": "quota_or_state", "file-store-off": "store_unavailable" };
-  var asBase64 = function (file) {
-    return new Promise(function (ok, no) {
-      var r = new FileReader();
-      r.onload = function () { var s = String(r.result || ""); ok(s.slice(s.indexOf(",") + 1)); };
-      r.onerror = function () { no({ code: "read" }); };
-      r.readAsDataURL(file);
-    });
-  };
+  // #C1433: the file goes as its own bytes (POST /api/files/raw: its type as content-type, its name in x-file-name), so a 90 MB
+  // video fits the Worker's 100 MB request limit; base64 would grow it by a third.
   var assets = {
     upload: function (file, opts) {
       var type = (opts && opts.type) || file.type;
-      return asBase64(file).then(function (data) {
-        return fetch("/api/files", { method: "POST", headers: { "content-type": "application/json" }, credentials: "same-origin", body: JSON.stringify({ name: file.name, type: type, data: data }) });
-      }).then(function (r) {
+      return fetch("/api/files/raw", { method: "POST", headers: { "content-type": type, "x-file-name": encodeURIComponent(String(file.name || "file")) }, credentials: "same-origin", body: file }).then(function (r) {
         return r.json().catch(function () { return {}; }).then(function (j) {
           if (r.ok && j.ok) return { id: j.id, contentType: j.contentType, sizeBytes: j.sizeBytes };
           var rule = j && j.refused ? j.refused.rule : "";
-          throw { code: CODES[rule] || rule || (r.status >= 500 ? "store_unavailable" : "error") };
+          throw { code: CODES[rule] || rule || (r.status === 413 ? "too_large" : r.status >= 500 ? "store_unavailable" : "error") };
         });
       });
     }

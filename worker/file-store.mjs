@@ -19,20 +19,39 @@
 //   compat-shim               FILES_ON = true, in the same change as the two compat-write hooks
 // Everything below that reads only its arguments is pure and tested in Node.
 
-export const FILE_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp", "application/pdf", "text/plain", "text/markdown", "text/csv", "application/json"];
-export const MAX_FILE_BYTES = 15 * 1024 * 1024;
-export const MAX_TOTAL_BYTES = 2 * 1024 ** 3; // the store's whole size; past it a new upload is refused ("quota")
+// #C1433: iPhone pictures (HEIC), video (MP4, MOV) and audio (M4A, MP3, WAV) too (the owner's B in the board thread).
+export const MEDIA_TYPES = ["video/mp4", "video/quicktime", "audio/mp4", "audio/mpeg", "audio/wav"];
+export const FILE_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp", "image/heic", "application/pdf", "text/plain", "text/markdown", "text/csv", "application/json", ...MEDIA_TYPES];
+// One file sent as raw bytes (POST /api/files/raw): 90 MB, under the Worker's 100 MB request limit, with no base64 to grow it.
+export const MAX_FILE_BYTES = 90 * 1024 * 1024;
+// One file sent as base64 inside JSON (POST /api/files, file_put, POST /api/probe/file): 15 MB, as before, since base64 grows it by a third.
+export const MAX_JSON_FILE_BYTES = 15 * 1024 * 1024;
+// The store's whole size; past it a new upload is refused ("quota"). 8 GB: about 90 full-size videos, under R2's 10 GB free tier.
+export const MAX_TOTAL_BYTES = 8 * 1024 ** 3;
 export const MAX_FILES_PER_SEND = 10;
-// Uploads in 24 hours, the owner's and all agents' together (#C727): a looping agent or a leaked connector secret cannot fill the store.
-export const MAX_DAY_BYTES_PER_CALLER = 200 * 1024 * 1024;
-// A request body bigger than one file in base64 plus its JSON is refused before it is read (the Worker has 128 MB).
-export const MAX_BODY_BYTES = Math.ceil(MAX_FILE_BYTES / 3) * 4 + 64 * 1024;
+// Uploads in 24 hours (#C727): a looping agent or a leaked connector secret cannot fill the store. The owner's own: 1 GB, about eleven
+// full-size videos a day. All agents and the probe together: 200 MB, as before (they store pictures, text and a video's frames).
+export const MAX_DAY_BYTES_OWNER = 1024 ** 3;
+export const MAX_DAY_BYTES_AGENTS = 200 * 1024 * 1024;
+// A JSON request body bigger than one file in base64 plus its JSON is refused before it is read (the Worker has 128 MB);
+// a raw upload's body is the file itself, so its own cap is MAX_FILE_BYTES.
+export const MAX_BODY_BYTES = Math.ceil(MAX_JSON_FILE_BYTES / 3) * 4 + 64 * 1024;
+export const RAW_PATH = "/api/files/raw";
+export const bodyCap = (path) => (path === RAW_PATH ? MAX_FILE_BYTES : MAX_BODY_BYTES);
 export const ID = /^[A-Za-z0-9_-]{16,64}$/;
 const IMAGE = /^image\//;
+// What /_blob shows in place (a picture, a player); anything else is a download.
+const INLINE = /^(image|audio|video)\//;
+export const isMedia = (type) => MEDIA_TYPES.includes(type);
 
 const refusal = (rule, detail) => ({ rule, detail: String(detail ?? "").slice(0, 200) });
 const startsWith = (b, sig, at = 0) => b.length >= at + sig.length && sig.every((x, i) => b[at + i] === x);
 const ascii = (s) => [...s].map((c) => c.charCodeAt(0));
+
+const HEIC_BRANDS = ["heic", "heix", "heim", "heis", "hevc", "hevx", "mif1", "msf1"];
+const MP4_BRANDS = ["isom", "iso2", "iso4", "iso5", "iso6", "mp41", "mp42", "avc1", "M4V ", "dash"];
+const M4A_BRANDS = ["M4A ", "M4B ", "mp42", "isom", "iso2"];
+const ftyp = (b, brands) => startsWith(b, ascii("ftyp"), 4) && brands.some((x) => startsWith(b, ascii(x), 8));
 
 // The first bytes must say what the type says: a file named .png that is really HTML is refused, not stored.
 export function sniffRefusal(type, b) {
@@ -42,6 +61,15 @@ export function sniffRefusal(type, b) {
     "image/gif": () => startsWith(b, ascii("GIF87a")) || startsWith(b, ascii("GIF89a")),
     "image/webp": () => startsWith(b, ascii("RIFF")) && startsWith(b, ascii("WEBP"), 8),
     "application/pdf": () => startsWith(b, ascii("%PDF-")),
+    // #C1433. HEIC, MP4, MOV and M4A are ISO media files: "ftyp" at byte 4, then a brand that says which.
+    "image/heic": () => ftyp(b, HEIC_BRANDS),
+    "video/mp4": () => ftyp(b, MP4_BRANDS),
+    // A MOV says "qt  "; an old one opens with a plain atom instead of ftyp.
+    "video/quicktime": () => ftyp(b, ["qt  "]) || ["moov", "mdat", "wide", "free", "skip", "pnot"].some((a) => startsWith(b, ascii(a), 4)),
+    "audio/mp4": () => ftyp(b, M4A_BRANDS),
+    // An MP3 opens with its ID3 tag or with a frame's sync bits (eleven ones); a JPEG's FF D8 does not have them.
+    "audio/mpeg": () => startsWith(b, ascii("ID3")) || (b.length >= 2 && b[0] === 0xff && (b[1] & 0xe0) === 0xe0),
+    "audio/wav": () => startsWith(b, ascii("RIFF")) && startsWith(b, ascii("WAVE"), 8),
   }[type];
   if (ok) return ok() ? null : refusal("file-content", `the bytes are not ${type}`);
   // Text kinds: valid UTF-8 with no NUL byte. They are served as text with nosniff and a sandbox, so markup in them stays text.
@@ -73,18 +101,23 @@ export function newFileId() {
 
 const hex = (buf) => [...new Uint8Array(buf)].map((x) => x.toString(16).padStart(2, "0")).join("");
 
-// Store one file. `data` is base64 text (the page and the tool both send JSON). Refusals are logged through `refuse`
+// Store one file. `data` is base64 text (the JSON routes and the tool), at most MAX_JSON_FILE_BYTES; `raw` is the bytes
+// themselves (#C1433: POST /api/files/raw), at most MAX_FILE_BYTES. Refusals are logged through `refuse`
 // (the store's own, passed in so this module does not import the store) and returned; nothing is half-stored.
-export async function putFile({ db, bucket, now, who, refuse }, { name, type, data } = {}) {
+export async function putFile({ db, bucket, now, who, refuse }, { name, type, data, raw } = {}) {
   const no = (r) => refuse(db, now, r, null, who);
   if (!bucket) return no(refusal("file-store-off", "this Worker has no file store bound"));
   if (!FILE_TYPES.includes(type)) return no(refusal("file-type", String(type).slice(0, 60)));
-  // A base64 text more than a third over the limit is refused before it is decoded.
-  if (typeof data !== "string" || data.length > Math.ceil(MAX_FILE_BYTES / 3) * 4 + 4) return no(refusal("file-too-large", `over ${MAX_FILE_BYTES} bytes`));
-  const bytes = decodeBase64(data);
-  if (!bytes) return no(refusal("file-shape", "data is base64"));
+  const isRaw = raw instanceof Uint8Array;
+  let bytes = raw;
+  if (!isRaw) {
+    // A base64 text more than a third over the limit is refused before it is decoded.
+    if (typeof data !== "string" || data.length > Math.ceil(MAX_JSON_FILE_BYTES / 3) * 4 + 4) return no(refusal("file-too-large", `over ${MAX_JSON_FILE_BYTES} bytes as base64: send it raw`));
+    bytes = decodeBase64(data);
+    if (!bytes) return no(refusal("file-shape", "data is base64"));
+  }
   if (!bytes.length) return no(refusal("file-empty", cleanName(name)));
-  if (bytes.length > MAX_FILE_BYTES) return no(refusal("file-too-large", `${bytes.length} bytes`));
+  if (bytes.length > (isRaw ? MAX_FILE_BYTES : MAX_JSON_FILE_BYTES)) return no(refusal("file-too-large", `${bytes.length} bytes`));
   const bad = sniffRefusal(type, bytes);
   if (bad) return no(bad);
   const total = (await db.prepare("SELECT COALESCE(SUM(size), 0) AS n FROM files").first()).n;
@@ -93,7 +126,7 @@ export async function putFile({ db, bucket, now, who, refuse }, { name, type, da
   // can't multiply the cap by naming each role in turn.
   const owner = who === "owner";
   const mine = (await db.prepare(`SELECT COALESCE(SUM(size), 0) AS n FROM files WHERE added_by ${owner ? "=" : "<>"} 'owner' AND added_at > ?`).bind(now - 864e5).first()).n;
-  if (mine + bytes.length > MAX_DAY_BYTES_PER_CALLER) return no(refusal("file-quota-daily", `${owner ? "the owner" : "the agents together"} stored ${mine} bytes in the last 24 hours`));
+  if (mine + bytes.length > (owner ? MAX_DAY_BYTES_OWNER : MAX_DAY_BYTES_AGENTS)) return no(refusal("file-quota-daily", `${owner ? "the owner" : "the agents together"} stored ${mine} bytes in the last 24 hours`));
   const id = newFileId(), file = cleanName(name);
   const sha256 = hex(await crypto.subtle.digest("SHA-256", bytes));
   await bucket.put(id, bytes, { httpMetadata: { contentType: type } });
@@ -106,22 +139,39 @@ export async function putFile({ db, bucket, now, who, refuse }, { name, type, da
   return { ok: true, id, name: file, contentType: type, sizeBytes: bytes.length };
 }
 
-// GET /_blob/<id>: the stored bytes with their stored type. Images show inline; any other kind is a download. The sandbox and
-// default-src 'none' mean a file opened on its own can run nothing and load nothing.
-export async function fileResponse(db, bucket, id) {
+// A Range header's one span over a file of `size` bytes (#C1433: Safari plays a video only from a server that answers ranges):
+// { offset, length }, null when there is no header or it asks for several spans (the whole file is sent), or "unsatisfiable".
+export function parseRange(header, size) {
+  if (header == null || header === "") return null;
+  const m = /^bytes=(\d*)-(\d*)$/.exec(String(header).trim());
+  if (!m || (m[1] === "" && m[2] === "")) return null;
+  let start, end;
+  if (m[1] === "") { const n = Number(m[2]); if (n === 0) return "unsatisfiable"; start = Math.max(0, size - n); end = size - 1; }
+  else { start = Number(m[1]); end = m[2] === "" ? size - 1 : Math.min(Number(m[2]), size - 1); }
+  if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || end < start) return "unsatisfiable"; // end is at most size - 1, so a start at or past the end is here too
+  return { offset: start, length: end - start + 1 };
+}
+
+// GET /_blob/<id>: the stored bytes with their stored type. Pictures, audio and video show in place; any other kind is a download.
+// The sandbox and default-src 'none' mean a file opened on its own can run nothing and load nothing.
+export async function fileResponse(db, bucket, id, range = null) {
   const none = () => new Response(null, { status: 404, headers: { "cache-control": "no-store" } });
   if (!ID.test(id ?? "") || !bucket) return none();
   const meta = await db.prepare("SELECT id, name, type, size FROM files WHERE id = ?").bind(id).first();
   if (!meta) return none();
-  const obj = await bucket.get(id);
+  const span = parseRange(range, meta.size);
+  if (span === "unsatisfiable") return new Response(null, { status: 416, headers: { "content-range": `bytes */${meta.size}`, "cache-control": "no-store" } });
+  const obj = await bucket.get(id, span ? { range: span } : undefined);
   if (!obj) return none();
   const ascii = meta.name.replace(/[^\x20-\x7e]/g, "_").replace(/["\\]/g, "_");
-  const disposition = `${IMAGE.test(meta.type) ? "inline" : "attachment"}; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(meta.name)}`;
+  const disposition = `${INLINE.test(meta.type) ? "inline" : "attachment"}; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(meta.name)}`;
   return new Response(obj.body, {
-    status: 200,
+    status: span ? 206 : 200,
     headers: {
       "content-type": meta.type.startsWith("text/") ? `${meta.type}; charset=utf-8` : meta.type,
-      "content-length": String(meta.size),
+      "content-length": String(span ? span.length : meta.size),
+      ...(span ? { "content-range": `bytes ${span.offset}-${span.offset + span.length - 1}/${meta.size}` } : {}),
+      "accept-ranges": "bytes",
       "content-disposition": disposition,
       "content-security-policy": "default-src 'none'; sandbox",
       "x-content-type-options": "nosniff",
@@ -141,6 +191,78 @@ export async function filesRefusal(db, files) {
   if (!ids.every((id) => typeof id === "string" && ID.test(id)) || new Set(ids).size !== ids.length) return { refused: refusal("files-shape", "each file is a stored file's id, once") };
   for (const id of ids) if (!(await db.prepare("SELECT 1 AS x FROM files WHERE id = ?").bind(id).first())) return { refused: refusal("file-unknown", id) };
   return { ids };
+}
+
+// #C1433: what agents can read of a voice note, a video or an iPhone picture. The Mac (scripts/media-text.mjs, with the probe's own
+// token) turns each one the owner sent into a transcript (whisper.cpp), a few still frames (ffmpeg) or, for HEIC, one JPEG copy
+// (sips), and gives them back here; read_inbox and the view carry them beside the file. Stored in file_derived (migration 0042):
+// the transcript's text in the row itself, each frame a stored JPEG. "failed" says why nothing came, so it is not tried again.
+export const DERIVE_TYPES = [...MEDIA_TYPES, "image/heic"];
+export const TRANSCRIPT_MAX = 60000;
+export const FRAMES_MAX = 6;
+export const FRAME_MAX_BYTES = 2 * 1024 * 1024;
+const DERIVE_DAYS = 7;
+const inList = (xs) => xs.map((x) => `'${x}'`).join(", ");
+// The probe may read a file's bytes only while it waits for this: a voice note, video or HEIC picture the owner sent with a reply
+// or a message in the last week, with nothing derived from it yet. Never any other file.
+const PENDING = `f.type IN (${inList(DERIVE_TYPES)}) AND f.added_by = 'owner' AND f.added_at > ? AND EXISTS (SELECT 1 FROM file_links l WHERE l.file_id = f.id) AND NOT EXISTS (SELECT 1 FROM file_derived d WHERE d.source_id = f.id)`;
+export async function pendingMedia(db, now, limit = 5) {
+  return (await db.prepare(`SELECT f.id, f.name, f.type, f.size FROM files f WHERE ${PENDING} ORDER BY f.added_at, f.id LIMIT ?`).bind(now - DERIVE_DAYS * 864e5, limit).all()).results;
+}
+export async function isPendingMedia(db, now, id) {
+  if (!ID.test(id ?? "")) return null;
+  return await db.prepare(`SELECT f.id, f.name, f.type, f.size FROM files f WHERE f.id = ? AND ${PENDING}`).bind(id, now - DERIVE_DAYS * 864e5).first();
+}
+
+// The Mac's result for one pending file: { transcript?: text, frames?: [base64 JPEG], failed?: why }. Frames are stored with
+// putFile's own rules (type sniffed, the agents' daily cap); the rows go in one batch, so a file is derived whole or not at all.
+export async function putDerived(ctx, id, body) {
+  const { db, now, who, refuse } = ctx;
+  const no = (r) => refuse(db, now, r, null, who);
+  const src = await isPendingMedia(db, now, id);
+  if (!src) return no(refusal("media-not-pending", String(id).slice(0, 64)));
+  const b = body && typeof body === "object" ? body : {};
+  const failed = typeof b.failed === "string" ? b.failed.trim().slice(0, 200) : "";
+  const transcript = typeof b.transcript === "string" ? b.transcript.trim() : "";
+  const frames = b.frames === undefined ? [] : b.frames;
+  if (!Array.isArray(frames) || frames.length > FRAMES_MAX || !frames.every((x) => typeof x === "string")) return no(refusal("media-shape", `frames: a list of at most ${FRAMES_MAX} base64 JPEGs`));
+  if (transcript.length > TRANSCRIPT_MAX) return no(refusal("media-shape", `a transcript of at most ${TRANSCRIPT_MAX} characters`));
+  if (!failed && !transcript && !frames.length) return no(refusal("media-shape", "a transcript, frames, or failed: why"));
+  if (frames.some((x) => x.length > Math.ceil(FRAME_MAX_BYTES / 3) * 4 + 4)) return no(refusal("file-too-large", `a frame over ${FRAME_MAX_BYTES} bytes`));
+  const base = src.name.replace(/\.[A-Za-z0-9]{1,5}$/, "");
+  const ids = [];
+  for (const [n, data] of frames.entries()) {
+    const r = await putFile(ctx, { name: `${base} frame ${n + 1}.jpg`, type: "image/jpeg", data });
+    if (!r.ok) return r;
+    ids.push(r.id);
+  }
+  const row = (kind, pos, fileId, text) => db.prepare("INSERT INTO file_derived (source_id, kind, pos, file_id, text, at) VALUES (?, ?, ?, ?, ?, ?)").bind(id, kind, pos, fileId, text, now);
+  await db.batch([
+    ...(failed ? [row("failed", 0, null, failed)] : []),
+    ...(transcript ? [row("transcript", 0, null, transcript)] : []),
+    ...ids.map((f, n) => row("frame", n, f, null)),
+  ]);
+  return { ok: true, id, frames: ids, transcript: transcript.length, ...(failed ? { failed } : {}) };
+}
+
+// What was derived from these files: Map id -> { transcript?, frames: [{ id, fetch }], failed? }; a voice note, video or HEIC
+// picture with no row yet reads { pending: true }. Chunks of 90 ids stay under D1's 100 binds.
+export async function derivedFor(db, files) {
+  const out = new Map();
+  const want = files.filter((f) => DERIVE_TYPES.includes(f.type)).map((f) => f.id);
+  for (const id of want) out.set(id, { pending: true });
+  for (let i = 0; i < want.length; i += 90) {
+    const part = want.slice(i, i + 90);
+    const rows = (await db.prepare(`SELECT source_id, kind, pos, file_id, text FROM file_derived WHERE source_id IN (${part.map(() => "?").join(", ")}) ORDER BY source_id, kind, pos`).bind(...part).all()).results;
+    for (const r of rows) {
+      const d = out.get(r.source_id);
+      delete d.pending;
+      if (r.kind === "transcript") d.transcript = r.text;
+      else if (r.kind === "failed") d.failed = r.text;
+      else (d.frames ??= []).push({ id: r.file_id, fetch: `/_blob/${r.file_id}` });
+    }
+  }
+  return out;
 }
 
 export async function linkFiles(db, now, kind, refId, ids) {
@@ -180,6 +302,9 @@ export async function readFiles(db, asks = [], messages = []) {
     const part = ids.slice(i, i + 90);
     images.push(...(await db.prepare(`SELECT id, name, type, size FROM files WHERE type LIKE 'image/%' AND id IN (${part.map(() => "?").join(", ")})`).bind(...part).all()).results);
   }
+  // #C1433: a voice note's or a video's transcript rides on its link, so the page can show it under the player.
+  const derived = await derivedFor(db, links);
+  for (const l of links) { const t = derived.get(l.id)?.transcript; if (t) l.transcript = t; }
   return { links, images };
 }
 
@@ -188,7 +313,7 @@ export function applyFiles(collections, view) {
   const files = view?.files;
   if (!files) return collections;
   const byRef = {};
-  for (const l of files.links ?? []) (byRef[`${l.ref_kind}:${l.ref_id}`] ??= []).push({ id: l.id, name: l.name, type: l.type, size: l.size });
+  for (const l of files.links ?? []) (byRef[`${l.ref_kind}:${l.ref_id}`] ??= []).push({ id: l.id, name: l.name, type: l.type, size: l.size, ...(l.transcript ? { transcript: l.transcript } : {}) });
   const images = new Set((files.images ?? []).map((f) => f.id));
   const asks = Object.fromEntries((view.asks ?? []).map((a) => [a.id, a]));
   for (const w of collections.waiting ?? []) {

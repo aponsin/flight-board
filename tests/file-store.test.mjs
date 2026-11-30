@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { makeDb } from "./helpers/d1-sqlite.mjs";
 import worker from "../worker/board-worker.mjs";
 import { refuse } from "../worker/board-store.mjs";
-import { sniffRefusal, cleanName, decodeBase64, parseShot, putFile, filesRefusal, linkFiles, screenshotsRefusal, readFiles, applyFiles, MAX_FILE_BYTES, MAX_TOTAL_BYTES, MAX_DAY_BYTES_PER_CALLER, MAX_BODY_BYTES } from "../worker/file-store.mjs";
+import { sniffRefusal, cleanName, decodeBase64, parseShot, putFile, filesRefusal, linkFiles, screenshotsRefusal, readFiles, applyFiles, MAX_FILE_BYTES, MAX_JSON_FILE_BYTES, MAX_TOTAL_BYTES, MAX_DAY_BYTES_AGENTS, MAX_DAY_BYTES_OWNER, MAX_BODY_BYTES } from "../worker/file-store.mjs";
 
 const NOW = 1_800_000_000_000;
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
@@ -68,7 +68,7 @@ test("putFile stores bytes and the list; every refusal is logged and stores noth
     [{ name: "a.png", type: "image/png", data: "" }, "file-empty"],
     [{ name: "a.png", type: "image/png", data: "not base64!" }, "file-shape"],
     [{ name: "a.png", type: "image/png", data: b64(new TextEncoder().encode("<svg onload=alert(1)>")) }, "file-content"],
-    [{ name: "a.png", type: "image/png", data: "A".repeat(Math.ceil(MAX_FILE_BYTES / 3) * 4 + 8) }, "file-too-large"],
+    [{ name: "a.png", type: "image/png", data: "A".repeat(Math.ceil(MAX_JSON_FILE_BYTES / 3) * 4 + 8) }, "file-too-large"],
   ];
   for (const [f, rule] of cases) assert.equal((await putFile(ctx, f)).refused.rule, rule, rule);
   assert.equal(bucket.m.size, 1);
@@ -85,17 +85,17 @@ test("the store's whole size and each caller's day are capped; a decoded file ov
   // The agents' day is one cap for all of them (#C727, Security's LOW): Builder filled it, so Checker is refused too; the owner
   // has his own; yesterday's uploads do not count.
   const day = makeDb();
-  await seed(day, Math.ceil(MAX_DAY_BYTES_PER_CALLER / MAX_FILE_BYTES), "Builder", NOW - 60_000);
+  await seed(day, Math.ceil(MAX_DAY_BYTES_AGENTS / MAX_FILE_BYTES), "Builder", NOW - 60_000);
   assert.equal((await putFile({ db: day, bucket, now: NOW, who: "Builder", refuse }, { name: "a.png", type: "image/png", data: b64(PNG) })).refused.rule, "file-quota-daily");
   assert.equal((await putFile({ db: day, bucket, now: NOW, who: "Checker", refuse }, { name: "a.png", type: "image/png", data: b64(PNG) })).refused.rule, "file-quota-daily", "another role shares the agents' cap");
   assert.equal((await putFile({ db: day, bucket, now: NOW, who: "owner", refuse }, { name: "a.png", type: "image/png", data: b64(PNG) })).ok, true);
   const owners = makeDb();
-  await seed(owners, Math.ceil(MAX_DAY_BYTES_PER_CALLER / MAX_FILE_BYTES), "owner", NOW - 60_000);
+  await seed(owners, Math.ceil(MAX_DAY_BYTES_OWNER / MAX_FILE_BYTES), "owner", NOW - 60_000);
   assert.equal((await putFile({ db: owners, bucket, now: NOW, who: "owner", refuse }, { name: "a.png", type: "image/png", data: b64(PNG) })).refused.rule, "file-quota-daily");
   assert.equal((await putFile({ db: owners, bucket, now: NOW, who: "Builder", refuse }, { name: "a.png", type: "image/png", data: b64(PNG) })).ok, true);
   assert.equal((await putFile({ db: day, bucket, now: NOW + 864e5 + 1, who: "Builder", refuse }, { name: "a.png", type: "image/png", data: b64(PNG) })).ok, true);
   // Three bytes over: the base64 is short enough to be decoded, the bytes are not.
-  const big = new Uint8Array(MAX_FILE_BYTES + 1); big.set(PNG);
+  const big = new Uint8Array(MAX_JSON_FILE_BYTES + 1); big.set(PNG);
   assert.equal((await putFile({ db: makeDb(), bucket, now: NOW, who: "owner", refuse }, { name: "big.png", type: "image/png", data: b64(big) })).refused.rule, "file-too-large");
   // The list write fails after the bytes are in: they are taken back, nothing is half-stored.
   const db = makeDb(), r2 = fakeR2(), real = db.prepare;

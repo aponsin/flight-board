@@ -76,7 +76,7 @@ test("a failing poll tells the error handler once per streak, and the other hand
   assert.equal(await w.window.claude.use("comments"), null); assert.equal(await w.window.claude.use("toString"), null);
 });
 
-// #C726 C1: assets.upload sends the file as base64 JSON to /api/files and answers in the artifact store's shape; a refusal
+// #C726 C1: assets.upload sends the file (#C1433: its own bytes, to /api/files/raw) and answers in the artifact store's shape; a refusal
 // rejects with the code the page's message knows.
 function fileWorld(answer, filesOn = true) {
   const calls = [];
@@ -89,7 +89,7 @@ function fileWorld(answer, filesOn = true) {
   // #C725 B1: the shim ships with FILES_ON = true (the answer and message routes take files); a test turns it off to check the gate.
   const shim = filesOn ? COMPAT_SHIM : COMPAT_SHIM.replace("var FILES_ON = true;", "var FILES_ON = false;");
   if (!filesOn) assert.notEqual(shim, COMPAT_SHIM, "the flag is in the shim");
-  vm.runInNewContext(shim, { window, fetch, document, FileReader, URL, setInterval: () => 1, setTimeout: () => 1, JSON, Promise, Object, String, Error });
+  vm.runInNewContext(shim, { window, fetch, document, FileReader, URL, setInterval: () => 1, setTimeout: () => 1, JSON, Promise, Object, String, Error, encodeURIComponent });
   return { window, calls, clicks };
 }
 test("Attach stays off until the answer and message routes take files: no assets handle while FILES_ON is false; saving works", async () => {
@@ -116,13 +116,18 @@ test("the owner's messages carry the page's OWNER name on the page and the store
   const other = JSON.parse(calls.filter((c) => c.url === "/api/compat/write").pop().init.body);
   assert.equal(other.data.from, "Pat");
 });
-test("assets.upload posts base64 JSON and returns {id, contentType, sizeBytes}; a refusal rejects with the page's code", async () => {
-  const ok = fileWorld({ status: 200, body: { ok: true, id: "abcdefghijklmnop", contentType: "image/png", sizeBytes: 4 } });
+test("assets.upload posts the file's own bytes (#C1433) and returns {id, contentType, sizeBytes}; a refusal rejects with the page's code", async () => {
+  const ok = fileWorld({ status: 200, body: { ok: true, id: "abcdefghijklmnop", contentType: "video/quicktime", sizeBytes: 4 } });
   const assets = await ok.window.claude.use("assets");
-  const res = await assets.upload({ name: "shot.png", type: "image/png", b64: "iVBORw==" }, { type: "image/png" });
-  assert.deepEqual({ ...res }, { id: "abcdefghijklmnop", contentType: "image/png", sizeBytes: 4 });
-  assert.equal(ok.calls[0].url, "/api/files"); assert.equal(ok.calls[0].init.headers["content-type"], "application/json");
-  assert.deepEqual(JSON.parse(ok.calls[0].init.body), { name: "shot.png", type: "image/png", data: "iVBORw==" });
+  const file = { name: "Clip été.mov", type: "video/quicktime", b64: "AAAAFGZ0eXBxdCAg" };
+  const res = await assets.upload(file, { type: "video/quicktime" });
+  assert.deepEqual({ ...res }, { id: "abcdefghijklmnop", contentType: "video/quicktime", sizeBytes: 4 });
+  // POST /api/files/raw: the File itself as the body (no base64, no FileReader), its type as content-type, its name URI-encoded in x-file-name.
+  assert.equal(ok.calls[0].url, "/api/files/raw"); assert.equal(ok.calls[0].init.method, "POST"); assert.equal(ok.calls[0].init.credentials, "same-origin");
+  assert.equal(ok.calls[0].init.headers["content-type"], "video/quicktime"); assert.equal(ok.calls[0].init.headers["x-file-name"], "Clip%20%C3%A9t%C3%A9.mov");
+  assert.equal(ok.calls[0].init.body, file);
+  const bare413 = fileWorld({ status: 413, body: null });
+  await assert.rejects((await bare413.window.claude.use("assets")).upload({ name: "a.mp4", type: "video/mp4" }, {}), (e) => e.code === "too_large", "the Worker's bare 413 reads as too large");
   for (const [rule, code] of [["file-too-large", "too_large"], ["file-type", "unsupported_type"], ["file-quota", "quota_or_state"], ["file-quota-daily", "quota_or_state"], ["file-store-off", "store_unavailable"], ["file-unknown", "file-unknown"]]) {
     const w = fileWorld({ status: 422, body: { ok: false, refused: { rule, detail: "x" } } });
     await assert.rejects((await w.window.claude.use("assets")).upload({ name: "a", type: "image/png", b64: "" }, {}), (e) => e.code === code);

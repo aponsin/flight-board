@@ -11,7 +11,7 @@ import { fileURLToPath } from "node:url";
 import { makeDb } from "./helpers/d1-sqlite.mjs";
 import { checkConfig, fullConfig } from "../scripts/config.mjs";
 import worker from "../worker/board-worker.mjs";
-import { MAX_BODY_BYTES, MAX_DAY_BYTES_PER_CALLER, MAX_FILE_BYTES } from "../worker/file-store.mjs";
+import { MAX_BODY_BYTES, MAX_DAY_BYTES_AGENTS as MAX_DAY_BYTES_PER_CALLER, MAX_JSON_FILE_BYTES as MAX_FILE_BYTES } from "../worker/file-store.mjs";
 import { TYPES, checkPath, credentials, rootsFor, ownerConfigs, settingsFile, putLocalFile, putLocalFile as realPutLocalFile, main } from "../scripts/put-file.mjs";
 
 // settings.json text whose hook names these board configs: stands for the owner's settings file in a test (#C1174).

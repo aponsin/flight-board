@@ -290,7 +290,7 @@ test("14. the header's Live now version older than the newest shipped version", 
 
 // ---- File attachments on replies ----
 
-test("attachments: images, PDFs and text files up to 15 MB are accepted; others refused with a plain reason", () => {
+test("attachments: pictures (HEIC too), video, audio, PDFs and text files up to 90 MB are accepted; others refused with a plain reason", () => {
   const b = loadBoard();
   const f = (name, type, size = 1000) => ({ name, type, size });
   const fc = (x) => ({ ...b.fileCheck(x) });
@@ -301,8 +301,10 @@ test("attachments: images, PDFs and text files up to 15 MB are accepted; others 
   assert.deepEqual(fc(f("list.csv", "application/vnd.ms-excel")), { type: "text/csv" });
   assert.deepEqual(fc(f("log.txt", "text/plain;charset=utf-8")), { type: "text/plain" });
   assert.deepEqual(fc(f("d.json", "application/json")), { type: "application/json" });
-  assert.match(fc(f("big.png", "image/png", 15 * 1024 * 1024 + 1)).error, /over 15 MB/);
-  assert.match(fc(f("IMG_1.HEIC", "image/heic")).error, /HEIC.*JPEG/);
+  // #C1433: 90 MB each, and the iPhone's own kinds are taken as they are.
+  assert.deepEqual(fc(f("big.png", "image/png", 90 * 1024 * 1024)), { type: "image/png" });
+  assert.match(fc(f("big.png", "image/png", 90 * 1024 * 1024 + 1)).error, /over 90 MB/);
+  assert.deepEqual(fc(f("IMG_1.HEIC", "image/heic")), { type: "image/heic" });
   assert.match(fc(f("a.zip", "application/zip")).error, /can't take/);
 });
 

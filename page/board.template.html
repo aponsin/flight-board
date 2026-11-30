@@ -431,6 +431,7 @@ button.sbtn.sbtn:disabled{opacity:1}
 .tmore:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .reply.drop,.newthread.drop{outline:2px dashed var(--accent);outline-offset:4px;border-radius:6px}
 .sentfiles a{color:inherit}.filesave{display:inline-flex;align-items:center;min-height:32px;padding:4px 2px;font:inherit;color:var(--accent);background:none;border:0;text-decoration:underline;cursor:pointer}.filesave:disabled{opacity:.6;cursor:progress}.savenote{color:var(--muted);margin-left:4px}.savenote:empty{display:none}.fsep{color:var(--muted)}
+.fmedia{display:flex;flex-direction:column;gap:4px;margin:6px 0;max-width:100%}.fmedia video{display:block;width:min(100%,480px);max-height:360px;border-radius:8px;background:#000}.fmedia audio{display:block;width:min(100%,420px)}.ftrans summary{cursor:pointer;color:var(--muted);font-size:.85rem}.ftrans p{margin:4px 0 0;white-space:pre-wrap;font-size:.9rem}
 .reply.sent{padding:8px 10px;border-radius:6px;font-size:.9rem;background:var(--ok-soft);color:var(--ok)}
 .reply.sent.help{background:var(--bad-soft);color:var(--bad)}
 /* Who is on what (#C1331, the owner's design): one column per agent, no table lines or shading, the busiest on the left and idle agents on the right, sideways scroll when it does not fit.
@@ -1070,26 +1071,28 @@ function stampedDb(db){
 let assetsRef=null;
 const pendingFiles=new Map();
 function setAssets(a){assetsRef=a}
-const MAXF=15*1024*1024, MAXN=10;
-const FTYPES={png:"image/png",jpg:"image/jpeg",jpeg:"image/jpeg",gif:"image/gif",webp:"image/webp",pdf:"application/pdf",txt:"text/plain",log:"text/plain",md:"text/markdown",markdown:"text/markdown",csv:"text/csv",json:"application/json"};
+// #C1433: iPhone pictures (HEIC), video (MP4, MOV) and audio (M4A, MP3, WAV) too, up to 90 MB each (sent as raw bytes).
+const MAXF=90*1024*1024, MAXN=10;
+const FTYPES={png:"image/png",jpg:"image/jpeg",jpeg:"image/jpeg",gif:"image/gif",webp:"image/webp",heic:"image/heic",heif:"image/heic",pdf:"application/pdf",txt:"text/plain",log:"text/plain",md:"text/markdown",markdown:"text/markdown",csv:"text/csv",json:"application/json",mp4:"video/mp4",m4v:"video/mp4",mov:"video/quicktime",m4a:"audio/mp4",mp3:"audio/mpeg",wav:"audio/wav"};
+// What browsers call some of these kinds, to the one name the board stores.
+const TALIAS={"image/heif":"image/heic","audio/x-m4a":"audio/mp4","audio/m4a":"audio/mp4","audio/mp3":"audio/mpeg","audio/x-wav":"audio/wav","audio/wave":"audio/wav","audio/vnd.wave":"audio/wav"};
 const OKTYPES=new Set(Object.values(FTYPES));
-const ACCEPT=[...OKTYPES].join(",")+",.txt,.log,.md,.csv,.json";
+const ACCEPT=[...OKTYPES].join(",")+",.txt,.log,.md,.csv,.json,.heic,.heif,.mov,.m4a,.mp3,.wav";
 function fileCheck(f){const name=String(f&&f.name||"file"),m=name.match(/\.([a-z0-9]+)$/i),e=m?m[1].toLowerCase():"";
-  const bare=String(f&&f.type||"").split(";")[0].trim().toLowerCase();
-  if(/^hei[cf]$/.test(e)||/hei[cf]/.test(bare))return {error:`${name}: HEIC photos can't be stored here. On the iPhone, share it as JPEG (or screenshot it) and attach that.`};
+  const raw=String(f&&f.type||"").split(";")[0].trim().toLowerCase(),bare=TALIAS[raw]||raw;
   const type=FTYPES[e]||(OKTYPES.has(bare)?bare:null);
-  if(!type)return {error:`${name}: the board can't take this kind of file (images, PDFs and text files only).`};
+  if(!type)return {error:`${name}: the board can't take this kind of file (pictures, video, audio, PDFs and text files only).`};
   if(!(f.size>0))return {error:`${name} is empty.`};
-  if(f.size>MAXF)return {error:`${name} is over 15 MB.`};
+  if(f.size>MAXF)return {error:`${name} is over 90 MB.`};
   return {type}}
 // A picture shows a small preview in its chip; one object URL per file, freed when the file leaves.
 const previews=new WeakMap();
-function previewUrl(f){if(!/^image\//.test(String(f&&f.type||""))||typeof URL==="undefined"||!URL.createObjectURL)return null;
+function previewUrl(f){if(!/^image\/(?!hei[cf])/.test(String(f&&f.type||""))||typeof URL==="undefined"||!URL.createObjectURL)return null;
   if(!previews.has(f))previews.set(f,URL.createObjectURL(f));return previews.get(f)}
 function dropPreview(f){const u=previews.get(f);if(u){try{URL.revokeObjectURL(u)}catch(_){}previews.delete(f)}}
 function fmtSize(b){return b<1048576?Math.max(1,Math.round(b/1024))+" KB":(b/1048576).toFixed(1).replace(/\.0$/,"")+" MB"}
 function filesHtml(id){if(!assetsRef)return "";const list=pendingFiles.get(id)||[];
-  return `<div class="files"><button type="button" class="attach" data-attach="${esc(id)}">Attach</button><input type="file" id="file-${esc(id)}" data-files="${esc(id)}" multiple hidden accept="${ACCEPT}">${list.map((f,n)=>{const pv=previewUrl(f);return `<span class="fchip">${pv?`<button type="button" class="thumb fthumb" data-full="${esc(pv)}" data-cap="${esc(f.name)}"><img src="${esc(pv)}" alt="Preview of ${esc(f.name)}"></button>`:""}${esc(f.name)} <small>${fmtSize(f.size)}</small><button type="button" class="fx" data-unattach="${esc(id)}" data-n="${n}" aria-label="Remove ${esc(f.name)}">×</button></span>`}).join("")}${list.length?"":'<span class="hint">or paste or drop files here (images, PDFs, text; 15 MB each)</span>'}</div>`}
+  return `<div class="files"><button type="button" class="attach" data-attach="${esc(id)}">Attach</button><input type="file" id="file-${esc(id)}" data-files="${esc(id)}" multiple hidden accept="${ACCEPT}">${list.map((f,n)=>{const pv=previewUrl(f);return `<span class="fchip">${pv?`<button type="button" class="thumb fthumb" data-full="${esc(pv)}" data-cap="${esc(f.name)}"><img src="${esc(pv)}" alt="Preview of ${esc(f.name)}"></button>`:""}${esc(f.name)} <small>${fmtSize(f.size)}</small><button type="button" class="fx" data-unattach="${esc(id)}" data-n="${n}" aria-label="Remove ${esc(f.name)}">×</button></span>`}).join("")}${list.length?"":'<span class="hint">or paste or drop files here (pictures, video, audio, PDFs, text; 90 MB each)</span>'}</div>`}
 // The new-thread box's own chips and Attach (#C359): an image a thumbnail with a round × on it; any other file its type
 // (red for PDF), its name and "PDF · 48 KB" under it. The viewer opens from .files, as the reply boxes' chips.
 const DOC_ICON=`<svg viewBox="0 0 16 16" width="22" height="22"><path d="M4 1.5h5.5L13 5v9.5H4z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><path d="M9.5 1.5V5H13M6 8.5h4.5M6 11h4.5" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>`;
@@ -1129,15 +1132,24 @@ function makeThumb(u,img){thumbWork.add(u);
     c.toBlob(b=>{c.width=c.height=0;thumbDone(u,b?URL.createObjectURL(b):u)},"image/jpeg",.85)}catch(_){thumbDone(u,u)}}
 if(typeof document.addEventListener==="function")document.addEventListener("load",e=>{const i=e.target;if(!i||i.tagName!=="IMG"||!i.closest||!i.closest(".thumb"))return;
   const u=i.getAttribute("src");if(BLOB_PATH.test(u||"")&&!thumbWork.has(u))makeThumb(u,i)},true);
-function fileLinks(fs){const ok=(fs||[]).filter(f=>f&&blobId(f.id));
-  const imgs=ok.filter(isImage).map(f=>`<button type="button" class="thumb fthumb" data-full="/_blob/${f.id}" data-cap="${esc(f.name||"image")}"><img src="${esc(thumbSrc("/_blob/"+f.id))}" alt="${esc(f.name||"image")}" loading="lazy"></button>`);
-  const docs=ok.filter(f=>!isImage(f)).map(f=>downloadsRef
+const isMediaFile=f=>/^(audio|video)\//.test(String(f.type||""));
+// A HEIC picture the browser could not draw (every browser but Safari): its id, so the next draw shows its save button instead.
+const heicFailed=new Set();
+if(typeof document.addEventListener==="function")document.addEventListener("error",e=>{const i=e.target;if(!i||i.tagName!=="IMG"||!i.dataset||!i.dataset.heic)return;
+  if(!heicFailed.has(i.dataset.heic)){heicFailed.add(i.dataset.heic);if(typeof renderSoon==="function")renderSoon()}},true);
+function saveBtn(f){return downloadsRef
     ?`<span class="fsave"><button type="button" class="filesave" data-save="${f.id}" data-name="${esc(f.name||"file")}" data-type="${esc(f.type||"")}">${esc(f.name||"file")}</button><small class="savenote" role="status"></small></span>`
-    :`<span class="fname" title="Saving files isn't available in this view">${esc(f.name||"file")}</span>`);
-  return [imgs.join(" "),docs.join('<span class="fsep"> · </span>')].filter(Boolean).join(" ")}
+    :`<span class="fname" title="Saving files isn't available in this view">${esc(f.name||"file")}</span>`}
+function mediaHtml(f){const v=/^video\//.test(String(f.type||"")),src=`/_blob/${f.id}`,label=esc(f.name||(v?"video":"audio"));
+  return `<span class="fmedia">${v?`<video controls preload="metadata" playsinline src="${src}" aria-label="${label}"></video>`:`<audio controls preload="metadata" src="${src}" aria-label="${label}"></audio>`}${saveBtn(f)}${typeof f.transcript==="string"&&f.transcript?`<details class="ftrans"><summary>Transcript</summary><p>${esc(f.transcript)}</p></details>`:""}</span>`}
+function fileLinks(fs){const ok=(fs||[]).filter(f=>f&&blobId(f.id)&&!(f.type==="image/heic"&&heicFailed.has(f.id))),gone=(fs||[]).filter(f=>f&&blobId(f.id)&&f.type==="image/heic"&&heicFailed.has(f.id));
+  const media=ok.filter(isMediaFile).map(mediaHtml);
+  const imgs=ok.filter(isImage).map(f=>`<button type="button" class="thumb fthumb" data-full="/_blob/${f.id}" data-cap="${esc(f.name||"image")}"><img src="${esc(thumbSrc("/_blob/"+f.id))}" alt="${esc(f.name||"image")}" loading="lazy"${f.type==="image/heic"?` data-heic="${f.id}"`:""}></button>`);
+  const docs=[...ok.filter(f=>!isImage(f)&&!isMediaFile(f)),...gone].map(saveBtn);
+  return [imgs.join(" "),docs.join('<span class="fsep"> · </span>'),media.join("")].filter(Boolean).join(" ")}
 // The name a file saves under: its own, with the extension its type wants when it has none (the viewer saves only known
 // extensions).
-const SAVE_EXT={"application/pdf":"pdf","text/plain":"txt","text/markdown":"md","application/json":"json","text/csv":"csv"};
+const SAVE_EXT={"application/pdf":"pdf","text/plain":"txt","text/markdown":"md","application/json":"json","text/csv":"csv","image/heic":"heic","video/mp4":"mp4","video/quicktime":"mov","audio/mp4":"m4a","audio/mpeg":"mp3","audio/wav":"wav"};
 function saveName(name,type){const n=String(name||"").trim()||"file";return /\.[A-Za-z0-9]{1,5}$/.test(n)?n:n+"."+(SAVE_EXT[type]||"txt")}
 // A file button's save: the stored file, read back from the board's own path, handed to the viewer's save prompt.
 // Returns the line to show beside the button ("" when saved or declined: the viewer's own prompt said it). A network
@@ -2098,12 +2110,18 @@ function patchHtml(el,html){if(!el.childNodes||typeof document.createElement!=="
     if(o&&selectionIn(o)){heldRows=true;if(at!==o)el.insertBefore(o,at||null);return}
     if(n.nodeType===1)n._sig=n.outerHTML;
     const moved=o?carryBoxes(o,n):[];
+    if(o)carryMedia(o,n);
     el.insertBefore(n,at||null);if(o)el.removeChild(o);
     settle.push(...moved)});
   old.forEach(o=>{if(!used.has(o)&&o.parentNode===el)el.removeChild(o)});
   settleBoxes(settle)}
 // #C1229 (the owner: a redraw disturbs typing, and moving the cursor back a few lines goes wrong): in a row that did change, a text box with focus or with unsent text is the same element afterwards:
 // the old one is moved into the new row in place of its fresh twin (same id), and its focus, cursor, selection and scroll are put back, so nothing about the box is rebuilt.
+// #C1433: the same for a video or voice note the owner has started: in a row that changed (a new reply under it), the playing
+// player is moved into the new row in place of its fresh twin (the same /_blob source), so it never stops or starts over.
+function carryMedia(o,n){if(o.nodeType!==1||n.nodeType!==1||typeof o.querySelectorAll!=="function")return;
+  [...o.querySelectorAll("video[src],audio[src]")].filter(m=>(m.tagName==="VIDEO"||m.tagName==="AUDIO")&&(!m.paused||m.currentTime>0)).forEach(m=>{const src=m.getAttribute("src");
+    if(!BLOB_PATH.test(src||""))return;const twin=n.querySelector(`${m.tagName.toLowerCase()}[src="${src}"]`);if(twin&&twin.parentNode)twin.parentNode.replaceChild(m,twin)})}
 const BOXES="textarea[id],input[id]",NOT_TEXT=/^(button|checkbox|radio|submit|reset|file|hidden|image|range|color)$/;
 function carryBoxes(o,n){const moved=[];if(o.nodeType!==1||n.nodeType!==1||typeof o.querySelectorAll!=="function")return moved;
   [...o.querySelectorAll(BOXES)].filter(b=>!NOT_TEXT.test(b.type||"")).forEach(b=>{const focused=document.activeElement===b;if(!focused&&!b.value)return;

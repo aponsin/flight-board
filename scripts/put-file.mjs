@@ -15,7 +15,7 @@ import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { homedir, userInfo } from "node:os";
 import { basename, dirname, extname, isAbsolute, join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { MAX_FILE_BYTES } from "../worker/file-store.mjs";
+import { MAX_JSON_FILE_BYTES as MAX_FILE_BYTES } from "../worker/file-store.mjs"; // it sends base64 in JSON (POST /api/probe/file), so the JSON cap
 import { loadEnv, accessHeaders, FETCH_TIMEOUT_MS } from "../collector/probe-board.mjs";
 import { runnableText } from "./hooks-check.mjs";
 
