@@ -1,0 +1,2 @@
+PASS #C1441 probe-fetch-helper 7c4c9ad6 from 26729a6eecb891337d1e3f88245509025addcf22: suite 3952 pass 0 fail; mutation 13/15 killed; every probe-token fetch in collector/ and scripts/ goes through probeFetch (grep-checked, incl. reportRunFailure). INFO R11 media-text's own headers equivalent (JSON content-type already in accessHeaders); R13 no test pins get-file's 30x timeout (an 8 s default would fail a 90 MB download loudly); the lint misses an init object built apart from the call
+signed-by: Checker 2
