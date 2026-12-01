@@ -1,0 +1,2 @@
+PASS Quick: #C1444 watch-skip-findings-tip line from da778ea387654af6d3567c05aaf35b991024f792; suite 3965 pass 0 fail 1 skipped; mutation 10/13 killed (D4 equivalent, N6 likely equivalent, N4 covering-tip read untested: INFO); Checker 2
+signed-by: Checker 2
