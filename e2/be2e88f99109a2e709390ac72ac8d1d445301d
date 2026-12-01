@@ -5,3 +5,10 @@ Scope: collector/state.mjs (tipSigned: sign-offs on the covering tip alone, minu
 Display only: `signed`, the phase, waitingFor, turns and ship's notes check are unchanged. The line now under-claims rather than over-claims (Release saw a lower commit's PASS as the tip's). Values are filtered to ROLE_OF_NOTE keys.
 
 Checks: full suite 3980 pass, 0 fail, 1 skipped. My mutations: the line using the card's list, tipSigned unfiltered, tipSigned used for the card's own head, the RISKS anchor dropped: all caught. Survivor (equivalent): tipSigned keeping sent-back reviews; one note per role per commit cannot be both a sign-off and FINDINGS.
+
+SAFE pc147 (Security, 2026-12-01): pin e2be2e88f99109a2e709390ac72ac8d1d445301d, delta on pc146 (7382fc73, .done present), carrying #C1446 and #C1448.
+- sha256 checked in full (recorded here as 40-hex prefixes): steps 8f6c5b3dda783228622b5182bd796b0afcbba2f3, deploy b9d296f8ad0a655f1cb0fd3f86673e322dfa2195, tree 9652f14cb84c8f7a2b1f7db001368227c5ea85c5, hooks 2eeb2139edc31e4d47169fd7edc293189c5b729d, board-deploy 7a02124817a1a0c7d678d76a7c83f294a354a5b6 (unchanged).
+- deploy, tree and hooks differ from pc146 only in the pin, the pack number and the card line.
+- Pin equals origin/main; all 4 commits since 7382fc73 carry notes starting SECURE.
+- No worker env/secret/binding line, no wrangler or migration change; only collector code, tests and docs changed.
+- Hooks line needed: make-pair hookChanged names collector/state-schema.mjs; landChanged none. The owner quits and reopens the app after the hooks line.
