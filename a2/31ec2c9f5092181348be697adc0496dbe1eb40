@@ -1,0 +1,1 @@
+SECURE #C1451 dispatch-pin-two-guards at a231ec2c9f5092181348be697adc0496dbe1eb40 (Security, 2026-12-01): tests only (tests/dispatch-pin-two-guards.test.mjs, a CHANGELOG.d line), no code. My mutations: dropping 'tip &&' from the dispatch's doneOn rule and dropping the \b after RISKS|STOP each fail 2 tests now. Fixtures fictional (t@example.com); no shell.
