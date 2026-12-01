@@ -1,0 +1,7 @@
+SECURE #C1448 dispatch-signed-by-exact-sha at e2be2e88f99109a2e709390ac72ac8d1d445301d (Security, 2026-12-01)
+
+Scope: collector/state.mjs (tipSigned: sign-offs on the covering tip alone, minus its FINDINGS), collector/store-dispatch.mjs (a dispatch line naming the stack tip lists tipSigned as "signed by"), collector/state-schema.mjs (optional tipSigned, phase words, [] allowed). Plus the "HOLD: RISKS later" test closing my #C1446 INFO.
+
+Display only: `signed`, the phase, waitingFor, turns and ship's notes check are unchanged. The line now under-claims rather than over-claims (Release saw a lower commit's PASS as the tip's). Values are filtered to ROLE_OF_NOTE keys.
+
+Checks: full suite 3980 pass, 0 fail, 1 skipped. My mutations: the line using the card's list, tipSigned unfiltered, tipSigned used for the card's own head, the RISKS anchor dropped: all caught. Survivor (equivalent): tipSigned keeping sent-back reviews; one note per role per commit cannot be both a sign-off and FINDINGS.
