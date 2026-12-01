@@ -49,8 +49,9 @@ test("RISKS on tip X by Security: X is not sent to Security again, and Checker i
   const e = s.read(x, 10);
   assert.equal(e.phase, "checker");
   assert.deepEqual(e.noted, ["security"]);
-  assert.deepEqual(roles(e), ["Checker review"], "Security has answered on X; Checker has not and is still woken");
-  assert.equal(turns(e)[0].sha, x.slice(0, 12));
+  // #C1446: a RISKS also sends X back to its builder (the rework turn, first); Security is still not sent X, and Checker still is.
+  assert.deepEqual(roles(e), ["Builder rework", "Checker review"], "Security has answered on X; Checker has not and is still woken");
+  assert.ok(turns(e).every((t) => t.sha === x.slice(0, 12)));
   assert.deepEqual(stateErrors({ v: 1, board: { boardId: "b", at: T0 * 1000, probe: null, pageVersion: null }, cards: { [CARD.id]: e }, agents: {} }), [], "the reading with noted fits the schema");
 });
 
@@ -59,13 +60,13 @@ test("a STOP on tip X by Checker: X is not sent to Checker again, and Security i
   s.note(x, "checker", "STOP: the branch is cut on the wrong tip");
   const e = s.read(x, 10);
   assert.deepEqual(e.noted, ["checker"]);
-  assert.deepEqual(roles(e), ["Security review"]);
+  assert.deepEqual(roles(e), ["Builder rework", "Security review"], "#C1446: a STOP is the builder's rework too; Security is still sent X");
 });
 
 test("a new tip Y after a non-pass note on X: Y is sent to the same reviewer", () => {
   const s = scratch(), x = s.commit(10);
   s.note(x, "security", "RISKS Full\nR1 MEDIUM a.mjs:1 slow");
-  assert.deepEqual(roles(s.read(x, 10)), ["Checker review"]);
+  assert.deepEqual(roles(s.read(x, 10)), ["Builder rework", "Checker review"]);
   const y = s.commit(60);
   const e = s.read(y, 60);
   assert.equal(e.noted, undefined, "the note on X says nothing about Y");

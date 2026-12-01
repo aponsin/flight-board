@@ -13,7 +13,7 @@ import { mtDate, mtHour } from "../worker/team-time.mjs";
 import { heldFor } from "../worker/held-by.mjs"; // #C1164: the one reading of waiting_on
 import { agentRank, orderListOf, startedGroupSet, openGroupWithheld, startedGroupMembers, groupStartedByOther, ownerTurn, isHeld, dependsNotLive, isRework, stackKeyOf, stackOnFor, stackSatisfies, STALL_WAKE_AFTER_MS, reviewerOf, CHECKER_NAME } from "../worker/board-rules.mjs"; // #C1053: the one order of an agent's work (rework, started group, the owner's group order, queue_pos), shared with the stall line and the queue move
 import { REVIEW_LANES, isReviewLane } from "../worker/reading.mjs";
-import { stageOf, stageRank, groupStage, reworkKind } from "../worker/group-rule.mjs"; // #C1391: the one group stage and the one rework rule // #C1385: the lane table, the review-lane test and the rework rule are the reading module's, not copies here
+import { stageOf, stageRank, groupStage, reworkKind, REVIEW_PHASES } from "../worker/group-rule.mjs"; // #C1391: the one group stage and the one rework rule // #C1385: the lane table, the review-lane test and the rework rule are the reading module's, not copies here
 
 // The agents' reading (evidence.agents) is written by the evidence job every minute; older than this it says nothing about who is idle.
 export const AGENTS_FRESH_MS = 5 * 60e3;
@@ -136,6 +136,9 @@ export function turnsOf(card, e, ctx = {}) {
   // #C1444 (12-01: the dispatch re-sent Linguist #C1443's tip after Linguist had turned it down, every time Linguist went idle): a review whose note on THIS commit is a non-pass
   // verdict other than FINDINGS (evidence.noted: RISKS, STOP, HOLD...) has answered; it is not sent the same commit again. Other reviews still are, and a new commit (a new sha, read afresh) is.
   const noted = new Set((Array.isArray(e?.noted) ? e.noted : []).filter((s) => typeof s === "string"));
+  // #C1446 (Checker 2's INFO 3 on #C1444): a RISKS or STOP on this commit (evidence.stopped, a review lane's word) sends it back to its builder as FINDINGS does: the owner's rework turn, first.
+  // The commit's other reviews are still sent (#C1444's guard); a new commit is read afresh, so the turn goes with it.
+  if ((Array.isArray(e?.stopped) ? e.stopped : []).some((s) => REVIEW_PHASES.includes(s))) out.push({ role: card.owner_role, phase: "build", step: "rework", sha, ...where, signed: signedBy, ...(branch ? { stack: branch } : {}), ...mode });
   // #C1098: the checker phase's reviewer is the one the board's config names for the card's repository (ctx.reviewer, a roster role); none names the phase's lane.
   if (!signed.includes(phase) && !noted.has(phase)) out.push({ role: phase === "checker" && typeof ctx.reviewer === "string" ? ctx.reviewer : PHASE_LANES[phase], phase, step: "review", sha, ...where, signed: signedBy });
   // #C897: Security beside Checker for a Full card, or when the probe read a security review as needed from the branch's paths.
