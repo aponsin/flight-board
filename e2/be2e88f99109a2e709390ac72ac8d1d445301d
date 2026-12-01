@@ -12,3 +12,5 @@ SAFE pc147 (Security, 2026-12-01): pin e2be2e88f99109a2e709390ac72ac8d1d445301d,
 - Pin equals origin/main; all 4 commits since 7382fc73 carry notes starting SECURE.
 - No worker env/secret/binding line, no wrangler or migration change; only collector code, tests and docs changed.
 - Hooks line needed: make-pair hookChanged names collector/state-schema.mjs; landChanged none. The owner quits and reopens the app after the hooks line.
+
+pc147 (Security, 2026-12-01): never ran; replaced by pc148 (pin bab49f57dc1fdb710a14be7256ae8d5ed8df2e55). Do not run pc147.
