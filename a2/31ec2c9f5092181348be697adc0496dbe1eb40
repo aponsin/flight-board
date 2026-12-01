@@ -1,0 +1,2 @@
+PASS Quick: #C1451 dispatch-pin-two-guards line from bab49f57dc1fdb710a14be7256ae8d5ed8df2e55; tests only; suite 3994 pass 0 fail 1 skipped; mutation 6/6 killed (doneOn tip guard, Security beside Checker, RISKS/STOP word boundary); Checker 2
+signed-by: Checker 2
