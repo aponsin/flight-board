@@ -1,0 +1,1 @@
+SECURE #C1450 fold-data-fragments-1201 second re-cut at 6e5861174270e5b9283a450e8ade0639f4c15358 on main a231ec2c (Security, 2026-12-01): range-diff against my signed 4e96252e6958c5f45dcb9f43c81485f1f3ccb969 shows the same patch (commit message only). Docs only, no code, no pack.
