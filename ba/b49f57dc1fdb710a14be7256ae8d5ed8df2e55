@@ -5,3 +5,10 @@ Scope: collector/state.mjs (a lower card under a stack tip reads the first revie
 Raises, never lowers: readPhase is replaced only when the tip lacks a review (an earlier phase, never a later one), and doneOn (tipSigned) is a subset of `signed`, so the dispatch can only send more review turns, never fewer. Ship's own notes check is unchanged.
 
 Checks: full suite 3989 pass, 0 fail, 1 skipped. My mutations: no tip gate, the gate reading the card's signed, picking the last gap, unsigned ignoring the tip, dispatch counting the card's signed, Security beside Checker counting the card's signed: all caught. Survivor (equivalent): applying the gate when the card's own commit is the tip (tipSigned is then the card's own sign-offs).
+
+SAFE pc148 (Security, 2026-12-01): pin bab49f57dc1fdb710a14be7256ae8d5ed8df2e55, delta on pc146 (7382fc73, .done present), carrying #C1446, #C1448 and #C1449. It replaces pc147 (pin e2be2e88), which never ran (no pc147 .done, no tree .from): do not run pc147.
+- sha256 checked in full (recorded here as 40-hex prefixes): steps 9a7ee1f67152332ea976d29f136d2b9ea711a536, deploy 424ff5863f9c522941f065b57e49325914cf6383, tree 4fa879baea9f96f5b733e9afd68fde50aba2943a, hooks 0ac41873416e9aaa017cfa2f2184ee7dc3e1796e, board-deploy 7a02124817a1a0c7d678d76a7c83f294a354a5b6 (unchanged).
+- deploy, tree and hooks differ from pc146 only in the pin, the pack number and the card line.
+- Pin equals origin/main; all 6 commits since 7382fc73 carry notes starting SECURE.
+- No worker env/secret/binding line, no wrangler or migration change; only collector code, tests and docs changed.
+- Hooks line needed: make-pair hookChanged names collector/state-schema.mjs; landChanged none. The owner quits and reopens the app after the hooks line.
