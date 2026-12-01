@@ -1,0 +1,13 @@
+SECURE #C1442 look-change-from-paths at da778ea387654af6d3567c05aaf35b991024f792 (Security, 2026-11-30)
+
+Scope: docs/review-paths-design.md, tests/look-change-from-paths.test.mjs, one CHANGELOG.d line. No code, Worker, hooks or config change; the live board.config.json is not touched by this branch.
+
+Signed for the owner's config change (F2: a reviewPaths change goes live only with SECURE):
+- collector.reviewPaths.design = ["assets/**", "lib/render/**", "sites/*/photos/**", "docs/examples/*/photos/**"], exactly these four patterns.
+- The doc's one Terminal line, run in the board folder: node -e '...' board.config.json. It copies the file to board.config.json.before-c1442, parses it, sets only collector.reviewPaths.design to the four patterns, and writes it back as 2-space JSON. No network, no shell, no other field. Tested on a copy: same list, backup kept, every other field equal.
+
+Why it lowers nothing: design is a flag-gated review (reviewsFromPaths: hit || look_change true), so the paths only add Designer on look_change-false cards; the new list covers every path the old five did (tested), so the set of tips sent to Designer only grows. The security, language and checker lists are untouched; Security stays raise-only.
+
+Checks: full suite on the tip 3957 pass, 0 fail, 1 skipped. My mutations, all caught: doc JSON without site photos; Terminal line also blanking the security list; Terminal line without lib/render; ** stopping at /; design not raised by paths. Fixtures fictional (Sam, t@example.com, /x).
+
+INFO (no action needed): running the Terminal line a second time overwrites board.config.json.before-c1442 with the already-changed file; run it once. If collector.reviewPaths is missing, it throws before writing, leaving the file as it was.
