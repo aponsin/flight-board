@@ -1,0 +1,1 @@
+SECURE #C1450 fold-data-fragments-1201 at f9c69f4ca9f7b3029d381cf8cf1f994f141afe88 (Security, 2026-12-01): docs only. docs/DATA.md takes in the five docs/DATA.d fragments already on main, word for word, and the fragments are deleted. No code, no definition change, no pack. No new names, ids or paths reach the public repo.
