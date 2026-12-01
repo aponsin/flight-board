@@ -1,0 +1,2 @@
+PASS Quick: #C1449 stack-ship-needs-tip-signed line from e2be2e88f99109a2e709390ac72ac8d1d445301d; suite 3989 pass 0 fail 1 skipped; mutation 8/10 killed (own-head guard equivalent; doneOn tip guard untested with stack mode off: INFO); Checker 2
+signed-by: Checker 2
