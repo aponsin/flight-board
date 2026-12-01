@@ -133,12 +133,15 @@ export function turnsOf(card, e, ctx = {}) {
   }
   if (!isReviewLane(phase)) return [owner];
   const out = [];
+  // #C1444 (12-01: the dispatch re-sent Linguist #C1443's tip after Linguist had turned it down, every time Linguist went idle): a review whose note on THIS commit is a non-pass
+  // verdict other than FINDINGS (evidence.noted: RISKS, STOP, HOLD...) has answered; it is not sent the same commit again. Other reviews still are, and a new commit (a new sha, read afresh) is.
+  const noted = new Set((Array.isArray(e?.noted) ? e.noted : []).filter((s) => typeof s === "string"));
   // #C1098: the checker phase's reviewer is the one the board's config names for the card's repository (ctx.reviewer, a roster role); none names the phase's lane.
-  if (!signed.includes(phase)) out.push({ role: phase === "checker" && typeof ctx.reviewer === "string" ? ctx.reviewer : PHASE_LANES[phase], phase, step: "review", sha, ...where, signed: signedBy });
+  if (!signed.includes(phase) && !noted.has(phase)) out.push({ role: phase === "checker" && typeof ctx.reviewer === "string" ? ctx.reviewer : PHASE_LANES[phase], phase, step: "review", sha, ...where, signed: signedBy });
   // #C897: Security beside Checker for a Full card, or when the probe read a security review as needed from the branch's paths.
   // #C1163: one rule with the page's level (compat-view shownLevel): collector/signoff.mjs wantsSecurity, which also wants it for every card of the board's own repository.
   const wantsSecurity = wantsSecurityOf({ review_level: card.review_level, repo: card.repo, waitingFor: e?.waitingFor });
-  if (phase === "checker" && wantsSecurity && !signed.includes("security")) out.push({ role: "Security", phase, step: "review", sha, ...where, signed: signedBy });
+  if (phase === "checker" && wantsSecurity && !signed.includes("security") && !noted.has("security")) out.push({ role: "Security", phase, step: "review", sha, ...where, signed: signedBy });
   return out;
 }
 

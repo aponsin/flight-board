@@ -26,7 +26,7 @@ import { readStack, stackFields, STACK_HOLD_FROM } from "./stack.mjs";
 import { reviewsFromPaths, pathPhases } from "./review-paths.mjs";
 import { countFindings } from "./findings-count.mjs";
 import { pairsIn, packOf, isBoardRepo } from "./pairs.mjs";
-import { isSignoff, isFindings, securityAlways, DESIGNER_REF, PAGE_DIR } from "./signoff.mjs";
+import { isSignoff, isFindings, noteLine, securityAlways, DESIGNER_REF, PAGE_DIR } from "./signoff.mjs";
 import { wakePaths, readWakeFile, nextWakeFile, ALIVE_FILE, SEEN_FILE } from "../gate/wake.mjs";
 import { NOEVIDENCE_FILE, evidenceAt, noEvidenceSince, DISPATCH_FILE, DISPATCH_STATE_FILE, dispatchItems } from "../gate/reset.mjs";
 import { contextTokens, ctxReadings, resetAsks, stuckReadings, usageReading, wakeNeeds, askOnce, ownerAsks, askSince, boardTruth } from "./readings.mjs";
@@ -873,6 +873,9 @@ function tipState(card, tip, repo, config, now, declared, cover = null, nudgeTop
   // A note that is neither (HOLD, STOP, a stray line) is no sign-off and no finding.
   const signedOn = (sha) => notesOn(sha).filter(([p, t]) => isSignoff(t, p)).map(([p]) => p).sort();
   const findingsOn = (sha) => notesOn(sha).filter(([, t]) => isFindings(t)).map(([p]) => p).sort();
+  // #C1444: a review's note on a commit that is neither its sign-off nor FINDINGS (Security's RISKS, a STOP, a HOLD, any other first line) is that reviewer's verdict on the
+  // commit all the same: not a pass. The dispatch does not send the reviewer that commit again (it had re-sent it on every idle stretch); a new commit has a new sha, so it clears itself.
+  const notedOn = (sha) => notesOn(sha).filter(([p, t]) => noteLine(t) !== "" && !isSignoff(t, p) && !isFindings(t)).map(([p]) => p).sort();
   const mainRef = `${repo.remote}/${repo.main}`;
   // #C1387: a source whose read FAILED (git status other than 1) is named in `unread`, never read as "no"; the Worker reads the ones the phase rests on as unknown.
   const unread = new Set();
@@ -985,6 +988,8 @@ function tipState(card, tip, repo, config, now, declared, cover = null, nudgeTop
   if (behindAns === null) unread.add("behind");
   const behindMain = asksBehind && behindAns === false;
   const findings = bare || onMain ? [] : [...new Set([...findingsOn(after ? after.sha : tip.sha), ...(coverSha ? findingsOn(coverSha) : [])])].sort();
+  // #C1444: the reviews whose note on the same commits is a non-pass verdict other than FINDINGS (notedOn above: a sign-off note is never one).
+  const noted = bare || onMain ? [] : [...new Set([...notedOn(after ? after.sha : tip.sha), ...(coverSha ? notedOn(coverSha) : [])])].sort();
   // #C1114: the findings every review has put on the branch's commits (not only the tip's), counted by kind; the Worker raises the card's counters to these.
   // #C1397: issueBase is the merge-base of main and the tip (the start of the range counted), sent only when both reads worked; the Worker sets the counters to this range's counts when it differs from the last one.
   let issueBase = null;
@@ -1010,6 +1015,7 @@ function tipState(card, tip, repo, config, now, declared, cover = null, nudgeTop
     ...(!onMain && !wipHead && !wipWord && misplacedBoardId(head.message ?? tip.message, card.id) ? { trailerMisplaced: true } : {}),
     ...(Object.keys(reviews).length ? { reviews } : {}),
     ...(findings.length ? { findings } : {}),
+    ...(noted.length ? { noted } : {}),
     ...(Object.keys(issueCounts).length ? { issueCounts } : {}),
     ...(issueBase ? { issueBase } : {}),
     ...(customerText ? { customerText: true } : {}),
