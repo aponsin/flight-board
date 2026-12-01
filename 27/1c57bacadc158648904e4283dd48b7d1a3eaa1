@@ -1,0 +1,8 @@
+SECURE #C1446 dispatch-risks-as-rework at 271c57bacadc158648904e4283dd48b7d1a3eaa1 (Security, 2026-12-01)
+
+Scope: collector/state.mjs (stoppedOn, `stopped` on the card reading), collector/store-dispatch.mjs turnsOf (a RISKS or STOP on the tip adds the owner's rework turn; other reviews still sent), collector/state-schema.mjs (optional `stopped`, phase words, no repeats). Docs and tests.
+
+Lowers no gate: `stopped` is read only by turnsOf (who gets woken). Signing, the phase, waitingFor and ship's notes check are unchanged. Only phase names leave the Mac; the rework turn's role is the card's own owner_role, never a value from a note. A stray value outside REVIEW_PHASES adds nothing (tested).
+
+Checks: full suite 3973 pass, 0 fail, 1 skipped. My mutations: HOLD counted as stopped, any string reworking, a stop hiding the other reviews, schema taking any string: all caught.
+INFO (dispatch only, no action needed): survivors are (1) the ^ anchor on /^(RISKS|STOP)\b/ (a note like "HOLD: RISKS later" would wake the owner); (2) the !isSignoff filter (equivalent: a sign-off line never starts RISKS or STOP); (3) `stopped` on a commit already on main (equivalent: no turns there).
