@@ -81,6 +81,7 @@ test("the top card of the stack (its head is the tip): its line lists who signed
 test("a line that names the card's own head (no stack) keeps the card's own list", () => {
   const s = scratch();
   s.note(s.low, "checker", "PASS Quick");
+  s.note(s.top, "checker", "PASS Quick"); // #C1449: the tip signed too, so the lower card reads ship and has a turn whose line can be read
   const e = s.read("card-low", s.low, 10, s.top);
   const t = turnsOf(row("card-low"), e, {})[0];
   assert.equal(t.sha, s.low.slice(0, 12), "no stack mode: the line names the card's own commit");

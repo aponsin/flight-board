@@ -943,7 +943,15 @@ function tipState(card, tip, repo, config, now, declared, cover = null, nudgeTop
   // #C1110: a branch that touches the repository's customer-text paths (the reviewPaths table's language list) sets the card's customer-text flag: the
   // Worker raises it and never clears it, so the language review no longer rests on a box someone ticked at card time.
   const customerText = Array.isArray(changed) && repo.reviewPaths && typeof repo.reviewPaths === "object" && pathPhases(repo.reviewPaths, changed).has("language");
-  const readPhase = phaseOf(card, { head, signed: new Set(signed), onMain, deployed, ...(needs ? { needs } : {}) }, cfg);
+  const ownPhase = phaseOf(card, { head, signed: new Set(signed), onMain, deployed, ...(needs ? { needs } : {}) }, cfg);
+  // #C1449 (12-01: #C1445, under #C1447's tip fa4fe865, read ship from the PASS on its own commit, so Release was given a land turn for a tip nobody had signed, and ship refused it): a card read
+  // under a stack tip that is not its own commit reaches ship only when that tip, the commit Release would land, carries every review it needs. Until then it reads the first review the tip lacks,
+  // and waitingFor names the tip's missing reviews. A card whose own commit is the tip, or one with no covering tip, reads as before. This holds in review too: a lower card whose own commit has
+  // Checker's PASS, under a tip with no notes, reads checker (the tip's first gap), not the next review after its own PASS, so Checker is sent the tip.
+  const phaseOrder = config.phases.map((p) => p[0]);
+  const tipWaits = coverSha && tipSigned && String(head.sha) !== coverSha && !onMain
+    ? (needs ?? reviewsFor(card, cfg)).filter((p) => !tipSigned.includes(p)).sort((a, b) => phaseOrder.indexOf(a) - phaseOrder.indexOf(b)) : [];
+  const readPhase = tipWaits.length ? tipWaits[0] : ownPhase;
   // #C890: a card that would read live while a commit cited in its next_note is not an ancestor of main (or is no commit the repository knows) is held at ship, naming the missing shas.
   // Checker 2's M1 on #C1104 (e944b23e): the marked parts are read whenever the head is on main, not only at a would-be-live reading (then the board closed a card of a
   // named repository at landing; since #C1378 no card closes at landing, and the marks still say what is missing); the phase change (held at ship) stays for a would-be-live reading.
@@ -975,7 +983,7 @@ function tipState(card, tip, repo, config, now, declared, cover = null, nudgeTop
   // or a bare branch); otherwise readyAt is the head's time, and a tip still in review lists the reviews unsigned on it.
   const build = phase === config.collector.buildPhase;
   const order = config.phases.map((p) => p[0]);
-  const unsigned = onMain ? [] : (needs ?? reviewsFor(card, cfg)).filter((p) => !signed.includes(p)).sort((a, b) => order.indexOf(a) - order.indexOf(b));
+  const unsigned = onMain ? [] : tipWaits.length ? tipWaits : (needs ?? reviewsFor(card, cfg)).filter((p) => !signed.includes(p)).sort((a, b) => order.indexOf(a) - order.indexOf(b));
   // reviews: when each review the repository shows signed on the tip was signed (#C671); none for a bare
   // branch, a tip read as a main commit, or one with no sign-offs.
   const reviews = !bare && !onMain && signed.length && typeof repo.git === "function" && repo.notes

@@ -144,11 +144,14 @@ export function turnsOf(card, e, ctx = {}) {
   // The commit's other reviews are still sent (#C1444's guard); a new commit is read afresh, so the turn goes with it.
   if ((Array.isArray(e?.stopped) ? e.stopped : []).some((s) => REVIEW_PHASES.includes(s))) out.push({ role: card.owner_role, phase: "build", step: "rework", sha, ...where, signed: signedBy, ...(branch ? { stack: branch } : {}), ...mode });
   // #C1098: the checker phase's reviewer is the one the board's config names for the card's repository (ctx.reviewer, a roster role); none names the phase's lane.
-  if (!signed.includes(phase) && !noted.has(phase)) out.push({ role: phase === "checker" && typeof ctx.reviewer === "string" ? ctx.reviewer : PHASE_LANES[phase], phase, step: "review", sha, ...where, signed: signedBy });
+  // #C1449: a review is done when it is signed on the commit the turn names: the stack tip's own sign-offs when the line names the tip (a lower card now reads a review phase
+  // until the tip is signed, and its own commit's PASS must not stop the tip being sent), else the card's.
+  const doneOn = tip && tipSigned ? tipSigned : signed;
+  if (!doneOn.includes(phase) && !noted.has(phase)) out.push({ role: phase === "checker" && typeof ctx.reviewer === "string" ? ctx.reviewer : PHASE_LANES[phase], phase, step: "review", sha, ...where, signed: signedBy });
   // #C897: Security beside Checker for a Full card, or when the probe read a security review as needed from the branch's paths.
   // #C1163: one rule with the page's level (compat-view shownLevel): collector/signoff.mjs wantsSecurity, which also wants it for every card of the board's own repository.
   const wantsSecurity = wantsSecurityOf({ review_level: card.review_level, repo: card.repo, waitingFor: e?.waitingFor });
-  if (phase === "checker" && wantsSecurity && !signed.includes("security") && !noted.has("security")) out.push({ role: "Security", phase, step: "review", sha, ...where, signed: signedBy });
+  if (phase === "checker" && wantsSecurity && !doneOn.includes("security") && !noted.has("security")) out.push({ role: "Security", phase, step: "review", sha, ...where, signed: signedBy });
   return out;
 }
 

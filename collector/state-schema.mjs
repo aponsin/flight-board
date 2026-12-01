@@ -100,9 +100,10 @@ const CARD = {
   // #C1444: the reviews whose note on the READY commit is a non-pass verdict other than FINDINGS (RISKS, STOP, HOLD...): the dispatch does not send them that commit again.
   noted: (v) => Array.isArray(v) && v.length >= 1 && v.length <= MAX_SIGNED && v.every(re(PHASE)) && new Set(v).size === v.length,
   // #C1446: of those, the reviews whose note starts RISKS or STOP: the commit goes back to its builder (the dispatch's rework turn), as with FINDINGS.
-  // #C1448: the reviews signed on the covering (stack) tip alone, [] when none: the dispatch line that names that tip lists only these.
-  tipSigned: (v) => Array.isArray(v) && v.length <= MAX_SIGNED && v.every(re(PHASE)) && new Set(v).size === v.length,
   stopped: (v) => Array.isArray(v) && v.length >= 1 && v.length <= MAX_SIGNED && v.every(re(PHASE)) && new Set(v).size === v.length,
+  // #C1448: the reviews signed on the covering (stack) tip alone, [] when none: the dispatch line that names that tip lists only these.
+  // #C1449: a lower card of a stack reads ship only when this list has every review it needs, and the dispatch counts a review done on the tip from it.
+  tipSigned: (v) => Array.isArray(v) && v.length <= MAX_SIGNED && v.every(re(PHASE)) && new Set(v).size === v.length,
   // #C1114: the findings the reviews put on the branch's commits, by kind (collector/findings-count.mjs); the Worker raises the card's counters to these.
   issueCounts: (v) => plain(v) && Object.keys(v).length >= 1 && Object.entries(v).every(([k, n]) => ["bugs", "security", "language", "design"].includes(k) && Number.isInteger(n) && n >= 1 && n <= 99),
   // #C1397: the merge-base of main and the tip (the start of the range issueCounts was counted over); when it changes the Worker sets the card's counters to the new range's counts instead of only raising them.
