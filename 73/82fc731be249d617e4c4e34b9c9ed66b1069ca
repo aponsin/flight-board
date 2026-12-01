@@ -1,0 +1,9 @@
+SECURE #C1444 watch-skip-findings-tip at 7382fc731be249d617e4c4e34b9c9ed66b1069ca (Security, 2026-12-01)
+
+Scope: collector/state.mjs (notedOn, `noted` on the card reading), collector/store-dispatch.mjs turnsOf (no review turn for a lane in `noted`), collector/state-schema.mjs (optional `noted`, phase words, no repeats, at most MAX_SIGNED). Docs and tests.
+
+Lowers no gate: `noted` is read only by turnsOf (dispatch, who gets woken). Signing, the phase, waitingFor and ship's notes check are unchanged, so a noted review is still unsigned and Release still refuses the tip. The skip is per commit: a new sha reads afresh. Only phase names leave the Mac, never note text; the Worker accepts only PHASE words.
+
+Known edge (INFO): anyone who can push refs/notes/checker or refs/notes/security can stall that review's dispatch on one commit with a junk note. It cannot sign or ship, and the same push access could already write FINDINGS.
+
+Checks: full suite 3965 pass, 0 fail, 1 skipped. My mutations: sign-offs counted as noted, empty notes counted, any noted lane skipping the phase, any noted lane skipping Security, schema taking any string: all caught. Survivor (equivalent): `noted` read on a commit already on main; a card on main has no review turn. Test fixtures fictional (t@example.com).
