@@ -902,6 +902,9 @@ function tipState(card, tip, repo, config, now, declared, cover = null, nudgeTop
   // A review that sent the tip back (FINDINGS) is no sign-off for any card under it, whatever its note on the card's own commit says.
   const sentBack = coverSha ? findingsOn(coverSha) : [];
   const signed = bare ? [] : [...new Set([...signedOn(after ? after.sha : tip.sha), ...(coverSha ? signedOn(coverSha) : [])])].filter((p) => !sentBack.includes(p)).sort();
+  // #C1448 (12-01: the watch told Release the #C1445+#C1447 stack tip fa4fe865 was "signed by Checker", while Checker's PASS was only on #C1445's own commit and ship, which reads
+  // the exact commit it lands, found none): the reviews signed on the covering tip ALONE, so a dispatch line that names that tip says only who signed that commit. `signed` above is unchanged.
+  const tipSigned = coverSha ? signedOn(coverSha).filter((p) => !sentBack.includes(p)).sort() : null;
   const onMain = atMain && !bare;
   // #C882: a landing that changed only docs and tests has nothing to deploy or install: it is live the moment it is on main, not "waiting for install".
   // #C1395: noInstallCard answers true, false or null (a git read of the card's landing FAILED: the install state is unread, never "waits for install"); it is unread "install" only while the card is not deployed.
@@ -1021,6 +1024,7 @@ function tipState(card, tip, repo, config, now, declared, cover = null, nudgeTop
     ...(findings.length ? { findings } : {}),
     ...(noted.length ? { noted } : {}),
     ...(stopped.length ? { stopped } : {}),
+    ...(tipSigned && !onMain ? { tipSigned } : {}),
     ...(Object.keys(issueCounts).length ? { issueCounts } : {}),
     ...(issueBase ? { issueBase } : {}),
     ...(customerText ? { customerText: true } : {}),

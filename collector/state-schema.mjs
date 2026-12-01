@@ -64,7 +64,7 @@ const BOARD = { boardId: re(BOARD_ID), at: isTime, probe: nullOr(re(SHA12)), pag
 // #C621: branches is one record per branch tip of a card that has two or more (name: the branch's last path segment, as a card
 // id would be; the rest as the card's own fields, read from that tip alone), so a page draws one row per branch and never
 // lights two phases in one row. The card's own fields stay those of its newest tip; a probe before it leaves branches out.
-const OPTIONAL = new Set(["lastWriteAt", "wakeAliveAt", "wakeSeenAt", "cardsCheckedAt", "evidenceAt", "derivedAt", "quietMin", "shipping", "asOf", "seen", "by", "branches", "readyAt", "headAt", "firm", "waitingFor", "partsMissing", "workSeen", "shippedAt", "reviews", "findings", "noted", "stopped", "issueCounts", "issueBase", "tipIssues", "customerText", "weekTotal", "stack", "stackHold", "builtWaiting", "rcOff", "cards", "behindMain", "wipHead", "trailerMisplaced", "headSha", "headBranch", "repoFull", "noInstall", "packed", "installed", "pack", "restart", "ledger", "quiet", "stale", "staleSince", "unread"]);
+const OPTIONAL = new Set(["lastWriteAt", "wakeAliveAt", "wakeSeenAt", "cardsCheckedAt", "evidenceAt", "derivedAt", "quietMin", "shipping", "asOf", "seen", "by", "branches", "readyAt", "headAt", "firm", "waitingFor", "partsMissing", "workSeen", "shippedAt", "reviews", "findings", "noted", "stopped", "tipSigned", "issueCounts", "issueBase", "tipIssues", "customerText", "weekTotal", "stack", "stackHold", "builtWaiting", "rcOff", "cards", "behindMain", "wipHead", "trailerMisplaced", "headSha", "headBranch", "repoFull", "noInstall", "packed", "installed", "pack", "restart", "ledger", "quiet", "stale", "staleSince", "unread"]);
 // #C1387: the sources a card's reading can fail to read (a git or GitHub call that failed, which is not the answer "no"). A new source is one word added here (and to UNKNOWN_BY in worker/reading.mjs
 // when the phase rests on it); #C1395 adds notes, install, pair (each a source a phase rests on: the Worker reads them as unknown) and ci (a flag: the card's own ci word and the ship tile say it).
 export const UNREAD_SOURCES = ["main", "deploy", "version", "stack", "start", "behind", "notes", "install", "pair", "ci"];
@@ -100,6 +100,8 @@ const CARD = {
   // #C1444: the reviews whose note on the READY commit is a non-pass verdict other than FINDINGS (RISKS, STOP, HOLD...): the dispatch does not send them that commit again.
   noted: (v) => Array.isArray(v) && v.length >= 1 && v.length <= MAX_SIGNED && v.every(re(PHASE)) && new Set(v).size === v.length,
   // #C1446: of those, the reviews whose note starts RISKS or STOP: the commit goes back to its builder (the dispatch's rework turn), as with FINDINGS.
+  // #C1448: the reviews signed on the covering (stack) tip alone, [] when none: the dispatch line that names that tip lists only these.
+  tipSigned: (v) => Array.isArray(v) && v.length <= MAX_SIGNED && v.every(re(PHASE)) && new Set(v).size === v.length,
   stopped: (v) => Array.isArray(v) && v.length >= 1 && v.length <= MAX_SIGNED && v.every(re(PHASE)) && new Set(v).size === v.length,
   // #C1114: the findings the reviews put on the branch's commits, by kind (collector/findings-count.mjs); the Worker raises the card's counters to these.
   issueCounts: (v) => plain(v) && Object.keys(v).length >= 1 && Object.entries(v).every(([k, n]) => ["bugs", "security", "language", "design"].includes(k) && Number.isInteger(n) && n >= 1 && n <= 99),

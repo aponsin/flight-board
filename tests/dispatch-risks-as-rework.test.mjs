@@ -66,6 +66,12 @@ test("a HOLD (or any other word) is the reviewer's answer only: no rework turn, 
   assert.deepEqual(e.noted, ["security"]);
   assert.equal(e.stopped, undefined);
   assert.deepEqual(roles("card-c", e), ["Checker review"]);
+  // Security's INFO on 271c57ba: the word must START the first line; RISKS or STOP later in it is no send-back.
+  const y = s.commit("card-c", 40);
+  s.note(y, "security", "HOLD: RISKS later, STOP if the owner says no");
+  const later = s.read("card-c", y, 40);
+  assert.equal(later.stopped, undefined);
+  assert.deepEqual(roles("card-c", later), ["Checker review"]);
 });
 
 test("a RISKS on an older tip sends nothing back: the new tip goes to both reviews and nobody gets a rework turn", () => {

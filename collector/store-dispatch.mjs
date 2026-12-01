@@ -91,7 +91,11 @@ export function turnsOf(card, e, ctx = {}) {
   const inRepo = typeof e?.repoFull === "string" ? e.repoFull : undefined;
   const where = { ...(fullSha ? { fullSha } : {}), ...(inRepo ? { repo: inRepo } : {}), ...(fullSha && onBranch ? { onBranch } : {}) };
   const signed = (Array.isArray(e?.signed) ? e.signed : []).filter((s) => typeof s === "string" && Object.hasOwn(ROLE_OF_NOTE, s));
-  const signedBy = signed.map((s) => ROLE_OF_NOTE[s]);
+  // #C1448: the line's "signed by" is who signed the commit the line names. When it names the stack tip (not the card's own head), that is the tip's own sign-offs
+  // (evidence.tipSigned), never the card's, which may rest on the card's own commit (ship reads the exact commit it lands). A reading with no tipSigned (no covering tip was
+  // read: a card on main, or a probe from before) keeps the card's list.
+  const tipSigned = Array.isArray(e?.tipSigned) ? e.tipSigned.filter((s) => typeof s === "string" && Object.hasOwn(ROLE_OF_NOTE, s)) : null;
+  const signedBy = (tip && tipSigned ? tipSigned : signed).map((s) => ROLE_OF_NOTE[s]);
   // #C914: stackMode marks a builder's turn for a card of a stack-mode repository: its wake names the stack-ready command as the push.
   const mode = ctx.stackOn === true ? { stackMode: true } : {};
   // #C1228 (11-18: #C1225 was woken on every re-arm with "nothing pushed" while its tip was pushed and signed; stack-ready had refused it for a trailer): a
