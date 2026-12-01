@@ -1,0 +1,2 @@
+PASS Quick: #C1448 dispatch-signed-by-exact-sha line from 7382fc731be249d617e4c4e34b9c9ed66b1069ca (stacked on #C1446 271c57ba, signed); suite 3980 pass 0 fail 1 skipped; mutation 10/12 killed (2 equivalent); Checker 2
+signed-by: Checker 2
