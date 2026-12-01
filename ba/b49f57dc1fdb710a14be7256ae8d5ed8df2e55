@@ -1,0 +1,7 @@
+SECURE #C1449 stack-ship-needs-tip-signed at bab49f57dc1fdb710a14be7256ae8d5ed8df2e55 (Security, 2026-12-01)
+
+Scope: collector/state.mjs (a lower card under a stack tip reads the first review the tip lacks; waitingFor names the tip's gaps), collector/store-dispatch.mjs (a review counts done on the commit its turn names: tipSigned for the tip, also for Security beside Checker), collector/state-schema.mjs (comment and line order only). Docs and tests.
+
+Raises, never lowers: readPhase is replaced only when the tip lacks a review (an earlier phase, never a later one), and doneOn (tipSigned) is a subset of `signed`, so the dispatch can only send more review turns, never fewer. Ship's own notes check is unchanged.
+
+Checks: full suite 3989 pass, 0 fail, 1 skipped. My mutations: no tip gate, the gate reading the card's signed, picking the last gap, unsigned ignoring the tip, dispatch counting the card's signed, Security beside Checker counting the card's signed: all caught. Survivor (equivalent): applying the gate when the card's own commit is the tip (tipSigned is then the card's own sign-offs).
