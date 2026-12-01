@@ -1,0 +1,1 @@
+SECURE #C1450 fold-data-fragments-1201 re-cut at 4e96252e6958c5f45dcb9f43c81485f1f3ccb969 on main bab49f57 (Security, 2026-12-01): docs only, one commit. docs/DATA.md takes in the six docs/DATA.d fragments on main, word for word (checked line by line: 6 added, 6 removed, none differ), and deletes them. No code, no definition change, no pack. Replaces my sign on f9c69f4c.
