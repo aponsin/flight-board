@@ -7,3 +7,10 @@ Lowers no gate: `noted` is read only by turnsOf (dispatch, who gets woken). Sign
 Known edge (INFO): anyone who can push refs/notes/checker or refs/notes/security can stall that review's dispatch on one commit with a junk note. It cannot sign or ship, and the same push access could already write FINDINGS.
 
 Checks: full suite 3965 pass, 0 fail, 1 skipped. My mutations: sign-offs counted as noted, empty notes counted, any noted lane skipping the phase, any noted lane skipping Security, schema taking any string: all caught. Survivor (equivalent): `noted` read on a commit already on main; a card on main has no review turn. Test fixtures fictional (t@example.com).
+
+SAFE pc146 (Security, 2026-12-01): pin 7382fc731be249d617e4c4e34b9c9ed66b1069ca, delta on pc145 (7c4c9ad6, .done present), carrying #C1442 and #C1444.
+- sha256 checked in full (recorded here as 40-hex prefixes): steps 58da3cbd3fc4ef5aa03dbbe0791defe43ed95c7d, deploy 226f6345bdd106fbba7cdbe892b8f68cba730571, tree 2059fe9b25e8464963a05320c7191649e32e85f4, hooks 8fbda1d7e08317abd8f48ee6bb0a3eddfb68abd5, board-deploy 7a02124817a1a0c7d678d76a7c83f294a354a5b6 (unchanged).
+- deploy, tree and hooks differ from pc145 only in the pin, the pack number and the card line.
+- Pin equals origin/main; all 4 commits since 7c4c9ad6 carry notes starting SECURE.
+- No worker env/secret/binding line, no wrangler or migration change.
+- Hooks line needed: make-pair hookChanged names collector/state-schema.mjs; landChanged none. The owner quits and reopens the app after the hooks line.
