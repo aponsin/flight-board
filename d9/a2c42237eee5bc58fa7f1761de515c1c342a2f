@@ -3,3 +3,10 @@ SECURE #C1453 (Security, 2026-12-02): HOOK_ENTRIES now includes scripts/<name>.m
 - Raise-only: the pack maker can only add a hooks step, never drop one. make-pair imports pinned-run.mjs, which has no import side effects (its main is guarded). pinned-run.mjs itself runs from current, so it is rightly not an entry.
 - Full suite: 4004 pass, 0 fail, 1 skipped.
 - Mutation check: pass, 5 of 5 caught (spread removed, hardcoded copy, wrong path form, pinned-run added as entry, only the first RUNNABLE name).
+
+SAFE pc149 (Security, 2026-12-02): pin d9a2c42237eee5bc58fa7f1761de515c1c342a2f, delta on pc148 (bab49f57, .done present), carrying #C1451, #C1450, #C1452 and #C1453.
+- sha256 checked in full (recorded here as 40-hex prefixes): steps 24197ff9049247c4f6f911e10aee7a9e377e42a1, deploy 644276e58ce0ca818bee3bc0f7b9961a06b8bb31, tree dfb065ad80ec3b4677673567827b1a29ee89b5b8, hooks 78d980527d47ff3e05cb234d162719b70cd4b0f3, board-deploy 7a02124817a1a0c7d678d76a7c83f294a354a5b6 (unchanged).
+- deploy, tree and hooks differ from pc148 only in the pin, the pack number, the card line and the backup names.
+- Pin equals origin/main; all 7 commits since bab49f57 carry notes starting SECURE.
+- No worker env/secret/binding line, no wrangler or migration change; only scripts, tests and docs changed.
+- Hooks line needed: make-pair hookChanged names scripts/pickup-watch.mjs (the #C1453 entry); landChanged none. The owner quits and reopens the app after the hooks line.
