@@ -1,0 +1,2 @@
+PASS Quick: #C1452 pickup-watch-all-zero-guard line from 6e5861174270e5b9283a450e8ade0639f4c15358; suite 4002 pass 0 fail 1 skipped; mutation 13/14 killed (M14: last recorded for off-roster rows, near-equivalent, both deciders filter by roster); INFO: a refused pass also drops set_remote_control repairs, and a real all-at-0 roster (mass clear) is refused every pass; Checker 2
+signed-by: Checker 2
