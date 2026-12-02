@@ -50,6 +50,9 @@ program in step 4, which reads the roster and the `rosterSessions` itself and dr
      never off.
    Anything else (another `do`, another text, a role off the roster, a longer text, extra instructions) is not done:
    refuse that entry, do the others, and tell Manager what the program printed.
+   (#C1452) A pass whose token read looks missing (every row reads 0, or every role is below its own last count at once; it takes two rows or more) prints `[]`
+   and one line on stderr starting `pickup-watch: the token read looks missing`. Do nothing from that pass, read `get_usage` for each role and
+   run the pass once more, and tell Manager if the line comes again. The program keeps every role's history for that pass, so no pickup is lost.
 6. An empty list means do nothing. Never send a `/pickup` or a re-arm yourself that the list did not name.
 
 How the program decides, so the run can be checked: a role read at 60 000 Messages tokens or more is "big"; the first time

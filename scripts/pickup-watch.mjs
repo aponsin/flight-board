@@ -111,6 +111,18 @@ export function watchRoles(psText, pin = null) {
   return out;
 }
 
+// #C1452: on 12-02 the watchdog passed 0 tokens for all 16 roles without reading get_usage, and a /pickup was listed for every one (the watchdog held back
+// by itself). A pass whose token read looks missing is refused whole: every row reads 0, or every role is below its own last count (`last`, kept in the history).
+// Needs two rows or more: one row at 0, or one role dropping, is a real reset. Returns the reason, or null when the read looks real.
+export function tokenReadMissing(rows, state = {}, roster = null) {
+  const rs = (Array.isArray(rows) ? rows : []).filter((r) => r && typeof r.role === "string" && ROLE.test(r.role) && (!roster || roster.has(r.role)));
+  if (rs.length < 2) return null;
+  if (rs.every((r) => tokensOf(r) === 0)) return "every row reads 0 tokens";
+  if (rs.every((r) => { const last = state?.[r.role]?.last; return Number.isFinite(last) && tokensOf(r) < last; })) return "every role dropped from its last count at once";
+  return null;
+}
+export const MISSING_LINE = "pickup-watch: the token read looks missing (every row reads 0, or every role dropped from its last count at once): no entries; read get_usage for each role and run the pass again";
+
 // rows: the session tools' readings; state: the history by role (not changed); watching: watchRoles(...).
 // Returns { actions, state } with the new history.
 // roster: a Set of role names (the config's roster) or null for none given: a role outside it is dropped, so nothing is ever sent to a
@@ -168,7 +180,11 @@ if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToP
     let ps = "";
     try { ps = execFileSync("ps", ["-axo", "args"], { encoding: "utf8", maxBuffer: 16 << 20 }); } catch { /* no watch seen */ }
     let pin = null; try { pin = pinnedCommit(readFileSync(join(homedir(), ".claude", "settings.json"), "utf8")); } catch { /* no settings: no pin */ }
-    const { actions, state: next } = passActions(rows, state, watchRoles(ps, pin), roster);
+    // #C1452: a pass whose token read looks missing sends nothing and keeps every flag; only each role's `last` count moves, so the next real pass compares with this one and is not refused twice.
+    const missing = tokenReadMissing(rows, state, roster);
+    const { actions, state: next } = missing ? { actions: [], state: { ...state } } : passActions(rows, state, watchRoles(ps, pin), roster);
+    for (const r of rows) if (r && typeof r.role === "string" && ROLE.test(r.role) && roster.has(r.role)) next[r.role] = { ...(next[r.role] || {}), last: tokensOf(r) };
+    if (missing) console.error(MISSING_LINE);
     try { mkdirSync(dirname(file), { recursive: true }); writeFileSync(file, JSON.stringify(next)); } catch { /* the history is lost: no pickup is sent twice by it, the next pass starts clean */ }
     console.log(JSON.stringify(actions.map((a) => ({ ...a, session: sessionOf(sessions, a.role) }))));
     process.exit(0);
