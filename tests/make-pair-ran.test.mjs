@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { makeAll, lastPair, neverRun, HOOK_ENTRIES, HOOK_READS } from "../scripts/make-pair.mjs";
+import { RUNNABLE } from "../scripts/pinned-run.mjs";
 
 function repo() {
   const dir = mkdtempSync(join(tmpdir(), "fb-pair-ran-"));
@@ -197,5 +198,23 @@ test("a change to scripts/wake-watch.mjs, to the fence, or to the page template 
     const r = makeAll({ repo: work, sha: b, n: 8, out });
     assert.equal(r.ok, true, `${file}: ${r.why}`);
     assert.ok(readdirSync(out).includes("board-store-hooks-pc8.mjs"), `${file}: the hooks file is written`);
+  }
+});
+
+// #C1453: pc149 was cut for a pickup-watch change with no hooks line, so the settings pin stayed put and pinned-run.mjs kept running the old copy.
+test("every script pinned-run.mjs can run is a hook entry, derived from its RUNNABLE list (#C1453)", () => {
+  assert.ok(RUNNABLE.length >= 2 && RUNNABLE.includes("pickup-watch") && RUNNABLE.includes("prompt-watch"));
+  for (const n of RUNNABLE) assert.ok(HOOK_ENTRIES.includes(`scripts/${n}.mjs`), `scripts/${n}.mjs is run from the pinned install and must be an entry`);
+  const src = readFileSync(new URL("../scripts/make-pair.mjs", import.meta.url), "utf8");
+  assert.match(src, /\.\.\.RUNNABLE\.map\(/, "the entries come from the RUNNABLE list, not a copy of it");
+});
+
+test("a change to pickup-watch or prompt-watch gives a hooks step, and a script pinned-run does not run does not (#C1453)", () => {
+  for (const [file, hooks] of [["scripts/pickup-watch.mjs", true], ["scripts/prompt-watch.mjs", true], ["scripts/pinned-run.mjs", false], ["scripts/stack-ready.mjs", false]]) {
+    const { work, out, commit } = gateRepo();
+    const b = commit(`change ${file} (#C101)`, { [file]: "export const r = 2;\n" });
+    const r = makeAll({ repo: work, sha: b, n: 8, out });
+    assert.equal(r.ok, true, `${file}: ${r.why}`);
+    assert.equal(readdirSync(out).includes("board-store-hooks-pc8.mjs"), hooks, `${file}: hooks file ${hooks ? "written" : "not written"}`);
   }
 });

@@ -16,6 +16,7 @@ import { homedir, tmpdir } from "node:os";
 import { dirname, join, resolve, posix } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { makePair } from "./pair/make-pair.mjs";
+import { RUNNABLE } from "./pinned-run.mjs";
 import { OUTER_EXTRA_SEC } from "../collector/probe-run.mjs";
 
 const FULL = /^[0-9a-f]{40}$/;
@@ -94,7 +95,9 @@ export function neverRun(folder, n) {
 // so a pack that carries a changed release tool, or a file it imports, needs that step.
 // #C1140: the landing job too (scripts/board-land.mjs). It runs from the owner's pinned install, which exists only once the hooks step has run, so a pack that carries a changed land job,
 // or a file it imports, needs that step and the land step after it (landText).
-export const HOOK_ENTRIES = ["gate/stop.mjs", "gate/publish.mjs", "gate/first-push.mjs", "collector/fence.mjs", "scripts/wake-watch.mjs", "scripts/board-release.mjs", "scripts/board-land.mjs"];
+// #C1453: scripts/pinned-run.mjs runs the PINNED install's copy of each script in its RUNNABLE list (pickup-watch, prompt-watch), so they move only with the hooks step: they are
+// entries too, derived from that list so the two cannot drift (pc149 had no hooks line for a pickup-watch change, and the watchdog kept running the old copy).
+export const HOOK_ENTRIES = ["gate/stop.mjs", "gate/publish.mjs", "gate/first-push.mjs", "collector/fence.mjs", "scripts/wake-watch.mjs", "scripts/board-release.mjs", "scripts/board-land.mjs", ...RUNNABLE.map((n) => `scripts/${n}.mjs`)];
 export const LAND_ENTRIES = ["scripts/board-land.mjs"];
 export const HOOK_READS = ["page/board.template.html"];
 export const HOOK_PINNED = /^(hooks\/|scripts\/hooks\.mjs$)/;
