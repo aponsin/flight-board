@@ -1,0 +1,2 @@
+PASS Quick: #C1453 pinned-run-scripts-move-pin line from 06ffbd985c741033bf54be19fe7f010593c50579; suite 4004 pass 0 fail 1 skipped; mutation 6/6 killed (spread gone, partial list, wrong folder, literal copy, pinned-run added); pinned-run itself runs from current, so no hooks step for it is right; Checker 2
+signed-by: Checker 2
