@@ -1,0 +1,6 @@
+SECURE #C1452 (Security, 2026-12-02): pickup-watch refuses a pass whose token read looks missing.
+- Range 7104d6a0..06ffbd98 on main 6e586117, linear. Files: scripts/pickup-watch.mjs, its test, docs/watchdog-pickup-pass.md, CHANGELOG.d.
+- The guard only removes actions (raise-only on safety): a refused pass prints [] and keeps every flag; only each roster role's numeric `last` moves. Roles are ROLE-checked and roster-limited before any key is written; no new path, argument or shell input.
+- Full suite: 4002 pass, 0 fail, 1 skipped. Test spawns use a temp HOME.
+- Mutation check: pass, 9 of 9 caught (two-row floor, all-zero check, dropped check, < vs <=, roster filter, CLI ignoring the guard, flags lost on a refused pass, `last` never moving, stderr line).
+- INFO (liveness, no change needed): if every role really is fresh and idle at 0 at once, each pass is refused until one role reads above 0; the kept flags then send the pickups. After a refused all-drop pass the next pass is trusted, so the guard holds for one pass only.
