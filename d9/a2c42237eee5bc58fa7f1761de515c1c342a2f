@@ -1,0 +1,5 @@
+SECURE #C1453 (Security, 2026-12-02): HOOK_ENTRIES now includes scripts/<name>.mjs for each name in pinned-run.mjs RUNNABLE.
+- Range 15821a08..d9a2c422 on main 06ffbd98, linear. Files: scripts/make-pair.mjs, tests/make-pair-ran.test.mjs, CHANGELOG.d.
+- Raise-only: the pack maker can only add a hooks step, never drop one. make-pair imports pinned-run.mjs, which has no import side effects (its main is guarded). pinned-run.mjs itself runs from current, so it is rightly not an entry.
+- Full suite: 4004 pass, 0 fail, 1 skipped.
+- Mutation check: pass, 5 of 5 caught (spread removed, hardcoded copy, wrong path form, pinned-run added as entry, only the first RUNNABLE name).
