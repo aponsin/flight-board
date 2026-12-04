@@ -111,20 +111,30 @@ export function oldPinOf(args, role, pin) {
   const text = String(args ?? "").trim(), sha = WATCH_FILE.exec(text)?.[1];
   return pin && sha && sha !== pin && lineRole(text) === role ? sha : null;
 }
+// #C1457 (12-04, after pc150: Demos, Reviewer, Steward, Sales and Mainsite re-armed and read "already running" while their d9a2c422 --pinned wrapper was alive): a --pinned watch is two processes,
+// a launcher that stays up on the install it was started from and a child it respawns on each new pin, WITHOUT --pinned. The pid file names the child, which is already on the new pin, so the
+// launcher is judged too: a node wake-watch --pinned of this role from another install is old, and it is the one stopped (it passes the signal to its child).
+export const oldWrapperOf = (args, role, pin) => (/\s--pinned(?=\s|$)/.test(String(args ?? "").trim()) ? oldPinOf(args, role, pin) : null);
+const psParent = (pid) => { try { return Number(execFileSync("ps", ["-o", "ppid=", "-p", String(pid)], { encoding: "utf8" }).trim()) || null; } catch { return null; } };
 const psArgs = (pid) => { try { return execFileSync("ps", ["-ww", "-o", "args=", "-p", String(pid)], { encoding: "utf8" }); } catch { return ""; } };
 const gone = (pid, kill) => { try { kill(pid, 0); return false; } catch (e) { return e?.code !== "EPERM"; } };
 export const replacedLine = (role, old, pin) => `wake-watch: ${role}'s running watch was on install ${old.slice(0, 12)}, not the pinned ${pin.slice(0, 12)}: stopped it and armed the pinned install's watch`;
 export const stuckLine = (role, old, pin) => `wake-watch: ${role}'s running watch is on install ${old.slice(0, 12)}, not the pinned ${pin.slice(0, 12)}, and did not stop; nothing armed`;
-// null: leave the running watch ("already running"). Otherwise { old, pin, stopped }: it was told to stop (SIGTERM), and `stopped` says whether it has ended within `waitMs`.
-export async function stopOldWatch({ pid, role, own, settingsText, argsOf = psArgs, kill = (p, s) => process.kill(p, s), waitMs = 5000 }) {
+// `pid` is the process the pid file names; its parent is looked at too, never this process or its own parent (`self`).
+// null: leave the running watch ("already running"). Otherwise { old, pin, stopped }: the old launcher, or else the old watch itself, was told to stop (SIGTERM), and `stopped` says whether both it and `pid` have ended within `waitMs`.
+export async function stopOldWatch({ pid, role, own, settingsText, argsOf = psArgs, parentOf = psParent, self = [process.pid, process.ppid], kill = (p, s) => process.kill(p, s), waitMs = 5000 }) {
   const pin = pinnedInstallOf(settingsText);
   if (!pin || own !== pin || !Number.isInteger(pid) || pid <= 1) return null;
-  const old = oldPinOf(argsOf(pid), role, pin);
+  const up = parentOf(pid);
+  const wrapper = Number.isInteger(up) && up > 1 && !self.includes(up) ? oldWrapperOf(argsOf(up), role, pin) : null;
+  const old = wrapper ?? oldPinOf(argsOf(pid), role, pin);
   if (!old) return null;
-  try { kill(pid, "SIGTERM"); } catch { /* ended meanwhile, or not ours to stop: the wait below says which */ }
+  const target = wrapper ? up : pid;
+  try { kill(target, "SIGTERM"); } catch { /* ended meanwhile, or not ours to stop: the wait below says which */ }
+  const ended = () => gone(target, kill) && gone(pid, kill);
   const end = Date.now() + waitMs;
-  while (!gone(pid, kill) && Date.now() < end) await new Promise((r) => setTimeout(r, 50));
-  return { old, pin, stopped: gone(pid, kill) };
+  while (!ended() && Date.now() < end) await new Promise((r) => setTimeout(r, 50));
+  return { old, pin, stopped: ended() };
 }
 
 // The roles the probe asked to reset (#C592, gate/reset.mjs) that this watch has not printed yet; marks them printed.
