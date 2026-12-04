@@ -53,7 +53,7 @@ test("stopOldWatch: it waits for the old watch to end, and says when it does not
   assert.match(stuckLine("Demos", OLD, NEW), /did not stop; nothing armed$/);
 });
 
-function world() {
+function world({ stubborn = false } = {}) {
   const home = realpathSync(mkdtempSync(join(tmpdir(), "rearm-")));
   const installs = join(home, ".flight-board", "install");
   for (const d of ["scripts", "gate", "collector", "worker"]) cpSync(join(ROOT, d), join(installs, NEW, d), { recursive: true });
@@ -70,7 +70,7 @@ function world() {
 import { writeFileSync, unlinkSync } from "node:fs";
 const file = ${JSON.stringify(pidFile)};
 const beat = () => writeFileSync(file, JSON.stringify({ pid: process.pid, at: Date.now() }));
-process.on("SIGTERM", () => { try { unlinkSync(file); } catch {} process.exit(0); });
+process.on("SIGTERM", () => { ${stubborn ? "" : "try { unlinkSync(file); } catch {} process.exit(0);"} });
 beat(); setInterval(beat, 100);
 `);
   const children = [];
@@ -85,7 +85,7 @@ beat(); setInterval(beat, 100);
   };
   const beat = () => { try { return JSON.parse(readFileSync(pidFile, "utf8")); } catch { return null; } };
   const until = async (what, ok, ms = 8000) => { const t = Date.now(); while (!ok()) { assert.ok(Date.now() - t < ms, `${what}: ${children.map((c) => c.out).join(" | ")}`); await new Promise((r) => setTimeout(r, 40)); } };
-  const end = async () => { for (const c of children) if (c.code === undefined) c.child.kill("SIGTERM"); await until("every watch ends", () => children.every((c) => c.code !== undefined)); rmSync(home, { recursive: true, force: true }); };
+  const end = async () => { for (const c of children) if (c.code === undefined) c.child.kill(stubborn ? "SIGKILL" : "SIGTERM"); await until("every watch ends", () => children.every((c) => c.code !== undefined)); rmSync(home, { recursive: true, force: true }); };
   return { start, beat, until, end };
 }
 
@@ -116,5 +116,22 @@ test("as a role runs it: with none running one starts quietly, and a second on t
     assert.equal(first.code, undefined, "the running watch is left alone");
     assert.equal(w.beat().pid, first.child.pid);
     assert.equal(first.out, "", "started with nothing to replace: no line");
+  } finally { await w.end(); }
+});
+
+// #C1456 (Checker 2's INFO on #C1455: taking the "did not stop" exit out of the command failed no test): an old watch that ignores SIGTERM must leave the role with that one watch and a line saying so.
+test("as a role runs it: an old watch that does not stop gets one line and exit 1, and no second watch is armed beside it", async () => {
+  const w = world({ stubborn: true });
+  try {
+    const old = w.start(OLD);
+    await w.until("the old watch beats", () => w.beat()?.pid === old.child.pid);
+    const next = w.start(NEW);
+    await w.until("the re-arm gives up and ends", () => next.code !== undefined, 15000);
+    assert.equal(next.code, 1);
+    assert.equal(next.out, `${stuckLine("Demos", OLD, NEW)}\n`, "the one line, and never the replaced line");
+    assert.match(next.out, /^wake-watch: Demos's running watch is on install 11111111aaaa, not the pinned 22222222bbbb, and did not stop; nothing armed\n$/);
+    assert.equal(old.code, undefined, "the old watch is still running");
+    await new Promise((r) => setTimeout(r, 300));
+    assert.equal(w.beat().pid, old.child.pid, "nothing else beats the pid file");
   } finally { await w.end(); }
 });

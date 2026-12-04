@@ -1,0 +1,1 @@
+- A test pins the re-arm path where the old watch does not stop (watch-rearm-stop-fail-test, #C1456): an older-pin watch that ignores SIGTERM leaves one line saying it did not stop and nothing armed, exit 1, and no second watch beside it. Tests only. Tests: `tests/watch-rearm-replaces-old-pin.test.mjs`.
