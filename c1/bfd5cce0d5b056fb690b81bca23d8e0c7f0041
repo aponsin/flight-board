@@ -1,0 +1,2 @@
+PASS Quick: #C1455 watch-rearm-replaces-old-pin line from d9a2c42237eee5bc58fa7f1761de515c1c342a2f; suite 4009 pass 0 fail 1 skipped; mutation 13/15 killed, M2 (no-pin) equivalent; INFO: the main block's 'did not stop, nothing armed' exit is untested (M13 survives all 531 files): with it gone a stuck old watch leaves two watches running; kill targets only a node install wake-watch of the same role (ps re-read), good; Checker 2
+signed-by: Checker 2
