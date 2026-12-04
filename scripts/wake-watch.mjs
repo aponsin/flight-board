@@ -5,7 +5,7 @@
 // heartbeat (wake-watch.alive.json) is what the lead's Stop hook looks at to ask for a re-arm. Nothing here reads the board
 // or the transcript: counters and times only.
 import { readFileSync, realpathSync, unlinkSync, existsSync, writeSync } from "node:fs";
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { join } from "node:path";
 import { homedir } from "node:os";
 import { fileURLToPath } from "node:url";
@@ -99,6 +99,32 @@ export function watchLook(dir, role, own, settingsText, now, pid = process.pid) 
   if (stale) return { line: stale, stale: true };
   const line = roleTick(dir, role, now, pid);
   return line ? { line: withInstall(line, own), stale: false } : null;
+}
+
+// #C1455 (12-04: Demos' watch from pin f1362bba ran on through three installs and two app restarts, and each re-arm said "already running; nothing to arm", so old watch code ran for days): when the watch
+// already running for a role is from another install than the pinned one, and the copy arming now IS the pinned one, the old process is stopped and this one takes over. Only a process whose own
+// `ps` line names <...>/.flight-board/install/<40 hex>/scripts/wake-watch.mjs with this role counts; a checkout, `current`, another role or an unreadable line is left alone ("already running").
+const WATCH_FILE = /\/\.flight-board\/install\/([0-9a-f]{40})\/scripts\/wake-watch\.mjs/;
+// The role a node process's line was armed for ("--role Checker 2 --once", quoted or not); a line that is not a node process (a grep, say) has none.
+const lineRole = (text) => { const m = /^(?:\S*\/)?node\s/.test(text) ? /--role[ =]+(?:'([^']*)'|"([^"]*)"|(.+?))(?= --|\s*$)/.exec(text) : null; return m ? (m[1] ?? m[2] ?? m[3]).trim() : null; };
+export function oldPinOf(args, role, pin) {
+  const text = String(args ?? "").trim(), sha = WATCH_FILE.exec(text)?.[1];
+  return pin && sha && sha !== pin && lineRole(text) === role ? sha : null;
+}
+const psArgs = (pid) => { try { return execFileSync("ps", ["-ww", "-o", "args=", "-p", String(pid)], { encoding: "utf8" }); } catch { return ""; } };
+const gone = (pid, kill) => { try { kill(pid, 0); return false; } catch (e) { return e?.code !== "EPERM"; } };
+export const replacedLine = (role, old, pin) => `wake-watch: ${role}'s running watch was on install ${old.slice(0, 12)}, not the pinned ${pin.slice(0, 12)}: stopped it and armed the pinned install's watch`;
+export const stuckLine = (role, old, pin) => `wake-watch: ${role}'s running watch is on install ${old.slice(0, 12)}, not the pinned ${pin.slice(0, 12)}, and did not stop; nothing armed`;
+// null: leave the running watch ("already running"). Otherwise { old, pin, stopped }: it was told to stop (SIGTERM), and `stopped` says whether it has ended within `waitMs`.
+export async function stopOldWatch({ pid, role, own, settingsText, argsOf = psArgs, kill = (p, s) => process.kill(p, s), waitMs = 5000 }) {
+  const pin = pinnedInstallOf(settingsText);
+  if (!pin || own !== pin || !Number.isInteger(pid) || pid <= 1) return null;
+  const old = oldPinOf(argsOf(pid), role, pin);
+  if (!old) return null;
+  try { kill(pid, "SIGTERM"); } catch { /* ended meanwhile, or not ours to stop: the wait below says which */ }
+  const end = Date.now() + waitMs;
+  while (!gone(pid, kill) && Date.now() < end) await new Promise((r) => setTimeout(r, 50));
+  return { old, pin, stopped: gone(pid, kill) };
 }
 
 // The roles the probe asked to reset (#C592, gate/reset.mjs) that this watch has not printed yet; marks them printed.
@@ -226,11 +252,18 @@ if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToP
     const role = process.argv[ri + 1];
     if (!process.argv.includes("--once") || !config.roster.includes(role) || role === config.gate.managerRole) { sayErr("wake-watch: --role <a roster role other than the lead> --once"); process.exit(1); }
     const pidFile = join(dir, dispatchPidFile(role));
-    if (dispatchWatchAlive(pidFile, start) && (() => { try { return JSON.parse(readFileSync(pidFile, "utf8")).pid !== process.pid; } catch { return false; } })()) { sayLine(`wake-watch: ${role}'s watch is already running; nothing to arm`); process.exit(0); }
-    const stop = () => { try { if (JSON.parse(readFileSync(pidFile, "utf8")).pid === process.pid) unlinkSync(pidFile); } catch { /* none, or not ours */ } };
     // #C1158: the install this watch runs from, and the settings file whose Stop hook entry pins the install to be on.
     const own = installShaOf(realpathSync(fileURLToPath(import.meta.url)));
     const settingsFile = join(homedir(), ".claude", "settings.json");
+    const other = (() => { try { const pid = JSON.parse(readFileSync(pidFile, "utf8")).pid; return pid !== process.pid ? pid : null; } catch { return null; } })();
+    if (other !== null && dispatchWatchAlive(pidFile, start)) {
+      let settingsText = null; try { settingsText = readFileSync(settingsFile, "utf8"); } catch { /* no settings: no pin */ }
+      const was = await stopOldWatch({ pid: other, role, own, settingsText });
+      if (!was) { sayLine(`wake-watch: ${role}'s watch is already running; nothing to arm`); process.exit(0); }
+      if (!was.stopped) { sayErr(stuckLine(role, was.old, was.pin)); process.exit(1); }
+      sayLine(replacedLine(role, was.old, was.pin));
+    }
+    const stop = () => { try { if (JSON.parse(readFileSync(pidFile, "utf8")).pid === process.pid) unlinkSync(pidFile); } catch { /* none, or not ours */ } };
     const look = () => {
       let settingsText = null;
       try { settingsText = readFileSync(settingsFile, "utf8"); } catch { /* no settings to read: no pin */ }
