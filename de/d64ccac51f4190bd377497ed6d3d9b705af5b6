@@ -1,0 +1,2 @@
+PASS Quick: #C1456 watch-rearm-stop-fail-test line from c1bfd5cce0d5b056fb690b81bca23d8e0c7f0041; tests only; suite 4010 pass 0 fail 1 skipped; mutation 5/5 killed incl. M13 (stuck exit removed), which survived on #C1455; Checker 2
+signed-by: Checker 2
