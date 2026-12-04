@@ -3,3 +3,10 @@ SECURE #C1457 (Security, 2026-12-04): watch-rearm-replace-misses-wrapper at 5b69
 - Who can be signalled: the same guard as #C1455 (this user's own install wake-watch, same role, another install), plus --pinned as a whole word; pid 1, an unreadable parent, and this process and its own parent are never chosen. No network, no new file writes, no worker, wrangler or secret change.
 - Tests: full suite green (4014 tests, 0 fail). Mutation check: 7 of 8 caught (self exclusion, parent pid 1, --pinned needed, --pinned whole word, parent read at all, launcher not child signalled, both must end). Equivalent mutant: swapping which install name is reported when both launcher and child are old still signals the launcher, so nothing changes.
 - Needs a pack (scripts/wake-watch.mjs runs from the install).
+
+SAFE pc151 (Security, 2026-12-04): pin 5b695e99ce2453bc1cee858a6ebf0491d3dedb6c, delta on pc150 (c1bfd5cc, .done present), carrying #C1456 and #C1457.
+- sha256 checked in full (recorded here as 40-hex prefixes): steps d9640919570ecf048af4ba151c39f64b0192327d, deploy 478ebb0404ea617759efe92d48d625865483127b, tree fb70c1fe16a5a194d9158923a87666ecf97b7b19, hooks 13d88f99f047482d44b1cf0f9eee6f3720d64bbf, board-deploy 7a02124817a1a0c7d678d76a7c83f294a354a5b6 (unchanged).
+- deploy, tree and hooks differ from pc150 only in the pin, the pack number and the card line (every line compared with those normalised; hooks has no other difference).
+- Pin equals origin/main; all 4 commits since c1bfd5cc carry notes starting SECURE.
+- No worker env/secret/binding line, no wrangler or migration change; only scripts/wake-watch.mjs, its test and changelog lines changed.
+- Hooks line needed: make-pair hookChanged names scripts/wake-watch.mjs; landChanged none. The owner quits and reopens the app after the hooks line.
