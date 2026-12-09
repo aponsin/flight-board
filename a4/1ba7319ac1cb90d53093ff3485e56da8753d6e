@@ -3,3 +3,10 @@ SECURE #C1458 (Security, 2026-12-09): pickup-watch-false-picked-up at a41ba7319a
 - Plus a unit test pinning the launcher that ignores SIGTERM (#C1457 INFO): reported not stopped, only the launcher signalled.
 - Tests: full suite green (4020 tests, 0 fail). Mutation check: 7 of 7 caught (unconfirmed to send, back to always picked-up, FRESH branch dropped, FRESH boundary, drop order, LOW_START boundaries both sides).
 - Needs a pack (scripts/pickup-watch.mjs runs from the install through pinned-run).
+
+SAFE pc152 (Security, 2026-12-09): pin a41ba7319ac1cb90d53093ff3485e56da8753d6e, delta on pc151 (5b695e99, .done present), carrying #C1458.
+- sha256 checked in full (recorded here as 40-hex prefixes): steps 955dd6d3ea40d9cced7e28c9fd5bfe543fdd9e32, deploy de39f0ffb3530ae651f80b6a10c110398bdb217d, tree 85a0c63303b12df01d615e402a00f3f90c32b3d7, hooks eba4001e6f5d7aee443978c760af21b80a70fe63, board-deploy 7a02124817a1a0c7d678d76a7c83f294a354a5b6 (unchanged).
+- deploy, tree and hooks differ from pc151 only in the pin, the pack number and the card line (every line compared with those normalised).
+- Pin equals origin/main; both commits since 5b695e99 carry notes starting SECURE.
+- No worker env/secret/binding line, no wrangler or migration change; scripts/pickup-watch.mjs, keeper/MORNING.md, tests and a changelog line changed.
+- Hooks line needed: make-pair hookChanged names scripts/pickup-watch.mjs; landChanged none. The owner quits and reopens the app after the hooks line.
