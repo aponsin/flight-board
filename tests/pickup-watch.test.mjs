@@ -9,12 +9,12 @@ const w = (tokens) => ({ state: "working", tokens }), i = (tokens) => ({ state: 
 
 test("tonight's case: picked up before the first check, then 14k, 26k, 37k, 52k: picked up at the second check", () => {
   assert.equal(decide([w(14_000)]), "wait", "one reading can't show growth");
-  assert.equal(decide([w(14_000), w(26_000)]), "picked-up");
-  assert.equal(decide([w(14_000), w(26_000), w(37_000), w(52_000)]), "picked-up");
+  assert.equal(decide([w(14_000), w(26_000)]), "unconfirmed", "#C1458: stops at the second check, but no clear was seen: not picked-up");
+  assert.equal(decide([w(14_000), w(26_000), w(37_000), w(52_000)]), "unconfirmed");
 });
 
 test("a fresh session seen working, then idle, was picked up: no second /pickup (Checker)", () => {
-  assert.equal(decide([w(14_000), i(null)]), "picked-up");
+  assert.equal(decide([w(14_000), i(null)]), "unconfirmed", "#C1458: no clear seen");
   assert.equal(decide([w(600_000), i(null)]), "send", "the old session working, then cleared and idle: send");
   assert.equal(decide([w(600_000), w(580_000), i(0)]), "send");
   assert.equal(decide([i(0), i(0)]), "send", "an idle reading reads 0: it is no fresh session seen working");
@@ -63,7 +63,8 @@ test("ten checks without an answer: give up to the keeper", () => {
 
 test("the command prints one word; anything unreadable is wait", () => {
   const run = (arg) => execFileSync("node", ["scripts/pickup-watch.mjs", arg], { cwd: new URL("..", import.meta.url), encoding: "utf8" }).trim();
-  assert.equal(run(JSON.stringify([w(14_000), w(26_000)])), "picked-up");
+  assert.equal(run(JSON.stringify([w(14_000), w(26_000)])), "unconfirmed");
+  assert.equal(run(JSON.stringify([w(300_000), w(2_000)])), "picked-up");
   assert.equal(run("not json"), "wait");
   assert.equal(run("{}"), "wait");
 });

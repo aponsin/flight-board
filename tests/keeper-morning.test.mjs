@@ -28,7 +28,7 @@ test("the pickup is the script's word, from readings taken after the cue (not id
   assert.match(step(6), /keep a list of readings, empty at first/);
   assert.match(step(6), /run exactly \(one Bash call, nothing around it\) node ~\/\.flight-board\/current\/scripts\/pinned-run\.mjs pickup-watch '<the list as JSON>'/);
   assert.doesNotMatch(prompt, /current\/scripts\/pickup-watch\.mjs/, "#C1226: the stable entry only, the old form hit a permission prompt");
-  assert.match(step(6), /"picked-up" or "give-up": send nothing more/);
+  assert.match(step(6), /"picked-up", "unconfirmed" or "give-up": send nothing more/);
   assert.doesNotMatch(prompt, /under 5,000/);
   assert.doesNotMatch(prompt, /under 25,000 tokens/, "the total never falls that low");
 });
@@ -96,5 +96,5 @@ test("a full lead: one reset, one pickup, and its pickup turn doesn't draw a sec
 test("a small lead is skipped: reset anyway, its reset turn reads as a pickup and it would sit cleared", () => {
   const w = (tokens) => ({ state: "working", tokens }), i = (tokens) => ({ state: "idle", tokens });
   assert.deepEqual(morning(40_000, [w(41_000), i(0)]), [], "step 4: fresh already");
-  assert.equal(decide([w(41_000), i(0)]), "picked-up", "why: without step 4 no pickup would go out");
+  assert.equal(decide([w(41_000), i(0)]), "unconfirmed", "why: without step 4 no pickup would go out (#C1458: no clear seen, so not picked-up either)");
 });

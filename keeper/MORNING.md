@@ -10,8 +10,10 @@ minutes late, and the run may wait out a working Manager, so 06:40 keeps "fresh 
 The pickup is told by `scripts/pickup-watch.mjs` (#C498, Steward's watch), not the keeper's step-6 rule: an idle session
 reads 0 Messages, so "idle and under 5,000" would send a second /pickup to a Manager just picked up. The card's "under
 25k" is that Messages rule: the total never falls that low (some 88k of tools, prompt and memory in a cleared session).
-The script's "picked-up" reads a working session under 60,000 Messages tokens at an earlier check as a pickup, so the
-task skips a Manager already that small before the reset (it is fresh already, and its reset turn would read as one).
+The script's "picked-up" needs a clear seen in the readings (a drop from 60,000 Messages tokens or more to under it, or a
+working reading under 5,000); a working session under 60,000 at an earlier check with no clear seen reads "unconfirmed"
+(#C1458), which also sends nothing more. So the task skips a Manager already that small before the reset (it is fresh
+already, and its reset turn would read as a pickup or as unconfirmed, never as "send").
 
 Steward may send "/pickup Manager" too (#C498: it does for Manager's own clears, and may for this one). Whichever
 sender is second sees a Manager already picked up: this task's script reads "picked-up" and sends nothing more, so the
@@ -34,7 +36,7 @@ You are the {{TEAM}} morning clear. You reset the lead, Manager, once a day and 
 3. Wait for Manager to be idle: if its row says working, wait with a background shell sleep of 60 seconds (Bash, run_in_background: true, "sleep 60"; never a foreground sleep) and list again, at most 15 waits. Still working after that: send nothing, reply "Manager busy, no reset" and stop.
 4. get_usage with its sessionId. Skip the reset only on a real reading: its context status is "ok" and the tokens of its "Messages" category are under 60,000 (a category not listed counts as 0 only when the status is "ok"). Then it is fresh already; send nothing, reply "Manager fresh at <tokens>, no reset" and stop. A status that isn't "ok" (an idle session whose process has stopped reports its context unavailable, with no categories) is no reading: reset anyway, never skip on it.
 5. Send Manager exactly "CONTEXT RESET" and nothing else.
-6. Pick it back up: keep a list of readings, empty at first. Wait with a background "sleep 60" as in step 3, then read Manager's row state from list_sessions ("idle" or "working") and its Messages tokens from get_usage, add {"state":"<state>","tokens":<tokens>} to the list, and run exactly (one Bash call, nothing around it) node ~/.flight-board/current/scripts/pinned-run.mjs pickup-watch '<the list as JSON>'. It prints one word: "send": send Manager exactly "/pickup Manager" and nothing else, once, then go to step 7. "wait": wait and read again. "picked-up" or "give-up": send nothing more and go to step 7.
+6. Pick it back up: keep a list of readings, empty at first. Wait with a background "sleep 60" as in step 3, then read Manager's row state from list_sessions ("idle" or "working") and its Messages tokens from get_usage, add {"state":"<state>","tokens":<tokens>} to the list, and run exactly (one Bash call, nothing around it) node ~/.flight-board/current/scripts/pinned-run.mjs pickup-watch '<the list as JSON>'. It prints one word: "send": send Manager exactly "/pickup Manager" and nothing else, once, then go to step 7. "wait": wait and read again. "picked-up", "unconfirmed" or "give-up": send nothing more and go to step 7.
 7. Send nothing more: the pickup needs no word about the board. Reply with one line: the messages sent and the script's last word.
 ```
 

@@ -172,6 +172,16 @@ test("stopOldWatch: an old launcher over a child already on the pin is the one s
   assert.deepEqual(sent, [[200, "SIGTERM"]]);
 });
 
+// #C1458 (Checker 2's INFO on #C1457): the old launcher ignores SIGTERM while its child ends. The pair is not gone, so nothing is armed.
+test("stopOldWatch: an old launcher that ignores SIGTERM while its child exits is not stopped, so nothing is armed beside it", async () => {
+  const sent = [], dead = new Set();
+  const kill = (pid, sig) => { if (sig === 0) { if (dead.has(pid)) throw Object.assign(new Error("gone"), { code: "ESRCH" }); return; } sent.push([pid, sig]); dead.add(200); };
+  const argsOf = (pid) => (pid === 100 ? wrapper(OLD, "Demos") : line(NEW, "Demos"));
+  const base = { pid: 200, role: "Demos", own: NEW, settingsText: settings(NEW), argsOf, parentOf: () => 100, self: [900, 901], kill, waitMs: 120 };
+  assert.deepEqual(await stopOldWatch(base), { old: OLD, pin: NEW, stopped: false }, "the child ended, the launcher did not");
+  assert.deepEqual(sent, [[100, "SIGTERM"]], "only the launcher was signalled");
+});
+
 test("as a role runs it: after an install, a re-arm replaces the older --pinned launcher whose child already runs the new pin, then a second re-arm has nothing to arm", async () => {
   const w = world({ realOld: true });
   const argsOf = (pid) => { try { return execFileSync("ps", ["-ww", "-o", "args=", "-p", String(pid)], { encoding: "utf8" }); } catch { return ""; } };

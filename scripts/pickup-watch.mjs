@@ -9,6 +9,8 @@
 //                working under LOW_START at an earlier check: a fresh session (before its clear the lead reads far more).
 //                (#C1419) Or a drop from LOW_START or more to under it with no reading under FRESH: the clear and the /pickup both landed
 //                between two checks, so no "working" reading at a low count was ever seen.
+//   unconfirmed - (#C1458) seen working under LOW_START but no clear seen (no drop from LOW_START or more, no working reading under
+//                FRESH): the session may never have cleared. Stop, send no /pickup, say so.
 //   wait       - not cleared yet: wait 60 s again.
 //   give-up    - MAX_CHECKS checks done: leave it to the keeper's hourly step 4.
 import { lstatSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
@@ -21,13 +23,19 @@ import { pinnedCommit } from "./current.mjs"; // #C1165: the install the Stop ho
 export const FRESH = 5_000, LOW_START = 60_000, MAX_CHECKS = 10;
 const tokensOf = (r) => (Number.isFinite(r?.tokens) && r.tokens >= 0 ? r.tokens : 0);
 
+// #C1458: a clear was seen: a reading under LOW_START after one of LOW_START or more, or a working reading under FRESH.
+const sawClear = (rs) => rs.some((r, i) => (r.state === "working" && tokensOf(r) < FRESH) || (tokensOf(r) < LOW_START && rs.slice(0, i).some((p) => tokensOf(p) >= LOW_START)));
+
 export function decide(readings) {
   const rs = Array.isArray(readings) ? readings.filter((r) => r && (r.state === "idle" || r.state === "working")) : [];
   if (!rs.length) return "wait";
   const last = rs[rs.length - 1], t = tokensOf(last);
   // A fresh session seen working at an earlier check was a pickup (Checker: an idle session reads 0, so its pickup turn
   // ending would read as "cleared" and send a second /pickup). Before its clear the lead reads far above LOW_START.
-  if (rs.slice(0, -1).some((r) => r.state === "working" && tokensOf(r) < LOW_START)) return "picked-up";
+  // #C1458: working under LOW_START at an earlier check is only a guess at a fresh session (a session of 39k working, then 47k idle,
+  // ended "picked-up" with no clear ever seen). It is a pickup when a clear was seen: a drop from LOW_START or more to under it, or a
+  // working reading under FRESH. Without either the word is "unconfirmed": stop, send no /pickup, and let the keeper look.
+  if (rs.slice(0, -1).some((r) => r.state === "working" && tokensOf(r) < LOW_START)) return sawClear(rs) ? "picked-up" : "unconfirmed";
   if (last.state === "idle" && t < FRESH) return "send";
   if (last.state === "working" && t < FRESH) return "picked-up";
   // #C1419: the clear and the /pickup both landed between two checks (Steward read 116k working, then 29k idle a minute later): no reading
