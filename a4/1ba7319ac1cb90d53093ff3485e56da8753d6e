@@ -1,0 +1,2 @@
+PASS Quick: #C1458 pickup-watch-false-picked-up line from 5b695e99ce2453bc1cee858a6ebf0491d3dedb6c; suite 4019 pass 0 fail 1 skipped; mutation 10/10 killed (sawClear arms and bounds, both words, #C1457's W8 now killed); ON INSTALL: the live ~/.claude/scheduled-tasks/manager-morning-clear/SKILL.md step 6 still lists only picked-up/give-up as stop words and no pack step rewrites it, so the new word unconfirmed needs that line updated by hand when the pin moves; Checker 2
+signed-by: Checker 2
