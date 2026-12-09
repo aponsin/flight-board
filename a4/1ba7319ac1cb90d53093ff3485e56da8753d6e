@@ -1,0 +1,5 @@
+SECURE #C1458 (Security, 2026-12-09): pickup-watch-false-picked-up at a41ba7319ac1cb90d53093ff3485e56da8753d6e, 2 commits linear on main 5b695e99.
+- What it does: scripts/pickup-watch.mjs decide() answers the new word "unconfirmed" instead of "picked-up" when a session was seen working under LOW_START but no clear was seen; keeper/MORNING.md step 6 treats it like "picked-up" (send nothing more). A pure function of the readings: no process, file, network, worker or secret change. The new word can only send fewer /pickup messages, never more.
+- Plus a unit test pinning the launcher that ignores SIGTERM (#C1457 INFO): reported not stopped, only the launcher signalled.
+- Tests: full suite green (4020 tests, 0 fail). Mutation check: 7 of 7 caught (unconfirmed to send, back to always picked-up, FRESH branch dropped, FRESH boundary, drop order, LOW_START boundaries both sides).
+- Needs a pack (scripts/pickup-watch.mjs runs from the install through pinned-run).
