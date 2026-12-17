@@ -60,7 +60,7 @@ test("an answered ask moves from Needs you to Waiting on Manager, with its reply
   assert.match(renderWaitingHtml([{ ...ask, response: undefined }]), /Send the pictures/, "unanswered: under Needs you");
   const b = board({ waiting: [ask], messages: [owner] });
   const html = b.threadsHtml(T);
-  assert.match(html, /<details class="w-item" data-id="ask-pics">/);
+  assert.match(html, /<details class="w-item" data-id="ask-pics" open data-open>/);
   assert.match(html, /You marked this done/);
   assert.match(html, /class="thread" data-thread="ask-pics"/, "the reply sits under the ask");
   b.state.messages.push(msg("ask-pics", "Manager", "Got them", T + 1));

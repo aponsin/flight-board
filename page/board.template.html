@@ -469,7 +469,6 @@ button.sbtn.sbtn:disabled{opacity:1}
 .kind.outdated{background:var(--bad);color:var(--panel)}
 .w-item.outdated .cmd,.w-item.outdated .expect{opacity:.45}
 .outdated-why{margin:6px 0;padding:0 16px 0 calc(44px + 1.4em);color:var(--bad);font-size:.88rem}
-.od-close{padding:0 16px 10px calc(44px + 1.4em)}.thread .od-close{padding-left:1.6em;padding-right:0}
 .thread .w-item .outdated-why{padding-left:1.6em;padding-right:0}
 .shots{margin:6px 16px 4px 44px;display:flex;flex-direction:column;gap:10px}
 .shot-opt{font:600 .75rem var(--mono);text-transform:uppercase;letter-spacing:.05em;color:var(--accent);margin-bottom:4px}
@@ -941,18 +940,15 @@ const typeCopy=(w,s)=>{const t=w&&w.rearm===true&&!(s&&s.cmd)?typeLine(typeof s=
 // The reason an ask was called off, and a link to the ask that replaced it.
 function outdatedWhy(w){const o=w&&w.outdated;if(!o)return "";
   return `<div class="outdated-why">${esc(o.reason||"")}${Number.isInteger(o.replacedBy)?`${o.reason?" ":""}${linkify("Replaced by #T"+o.replacedBy+".")}`:""}</div>`}
-// #C1463: the owner's one answer on a called-off ask, under its row and outside the fold.
-const odClose=w=>w.response&&w.response.status?"":`<div class="od-close cchoice btns"><button type="button" class="ok" data-act="done" data-id="${esc(w.id)}">Close</button><div class="msg" id="msg-${esc(w.id)}" role="status"></div></div>`;
 function askHtml(w,open,at=w.since,sub="",qn=null){const steps=Array.isArray(w.steps)?w.steps:[];
    const nk=askNeed(w);
    const od=!!w.outdated;
    const head=`${od?'<span class="kind outdated">Outdated</span>':`<span class="kind ${esc(nk)}">${qn?qn+". ":""}${esc(ASKLABEL[nk]||nk||"Ask")}</span>`}
    <div class="w-text">${od?`<div class="w-sub">Called off${w.outdated.by?" by "+esc(w.outdated.by):""}${steps.some(s=>s&&typeof s==="object"&&s.cmd)||(w.rearm===true&&steps.length)?": don't run these.":"."}</div>`:""}${threadTag(w.id)}${od?"":badge(owedOf(w)?"owes":waitsOn(w.id,Date.now()),owedOf(w))+lateTag(w.id,Date.now())+pingHtml(w.id,Date.now())}${w.question?`<div class="w-sub">You asked: ${esc(w.question)}</div>`:""}${w.kind==="answer"?`<div class="w-answer">${askText(w.text||"")}</div>`:`<div class="w-body">${askText(w.text||"")}</div>`}${w.where?`<div class="w-sub">${esc(w.where)}</div>`:""}${w.initiative?`<div class="w-sub">For: ${esc(w.initiative)}</div>`:""}${!STORE&&waitGaps(w).length?`<div class="gaps">Manager missed: ${esc(waitGaps(w).join(" · "))}</div>`:""}${sub}</div>
    <span class="age">${num(at)?dur(Date.now()-at)+'<span class="ago"> ago</span>':""} <span class="caret" aria-hidden="true">▸</span></span>`;
-   // Every ask opens, with or without steps, so the reply buttons are always reachable.
-   // Answers start folded with their first three lines showing; opening one shows all of it, Ack and the box.
-   return `<details class="w-item${od?" outdated":""}" data-id="${esc(w.id)}"${open.has(w.id)?" open":""}><summary class="w-row">${head}</summary>${outdatedWhy(w)}
-   <ol class="steps">${steps.map(s=>typeof s==="string"?`<li>${linkify(s)}${typeCopy(w,s)}</li>`:`<li>${linkify(s&&s.text||"")}${typeCopy(w,s)}${s&&s.cmd?cmdBlock(w,s.cmd):""}</li>`).join("")}</ol>${shots(w)}${w.expect?`<div class="expect">You should see: ${esc(w.expect)}</div>`:""}${replyBox(w)}${threadOf(w.id).length||answeredAsk(w)?threadHtml(w.id,"wait",{box:od||answeredAsk(w)||threadState(w.id)==="decision",decide:true,ph:"Add more for Manager"}):""}</details>${od?odClose(w):""}`}
+   // #C1463 (the owner: the fold hid his buttons): every ask is drawn open, its steps, buttons and box in sight with no click. He can still shut one, and it stays shut (folds).
+   return `<details class="w-item${od?" outdated":""}" data-id="${esc(w.id)}" open data-open><summary class="w-row">${head}</summary>${outdatedWhy(w)}
+   <ol class="steps">${steps.map(s=>typeof s==="string"?`<li>${linkify(s)}${typeCopy(w,s)}</li>`:`<li>${linkify(s&&s.text||"")}${typeCopy(w,s)}${s&&s.cmd?cmdBlock(w,s.cmd):""}</li>`).join("")}</ol>${shots(w)}${w.expect?`<div class="expect">You should see: ${esc(w.expect)}</div>`:""}${replyBox(w)}${threadOf(w.id).length||answeredAsk(w)?threadHtml(w.id,"wait",{box:od||answeredAsk(w)||threadState(w.id)==="decision",decide:true,ph:"Add more for Manager"}):""}</details>`}
 // Once the owner has answered an ask, its thread's box is always there to add more (#C386, the owner in t-1793166144265:
 // a chosen decision, with the team, had no box until its thread had a message).
 const answeredAsk=w=>!!(w.response&&w.response.status);
@@ -1444,8 +1440,7 @@ function replyBox(w){
   const id=esc(w.id),narrow=NARROW(),opts=w.kind==="decision"&&Array.isArray(w.options)&&w.options.length;
   const b=(act,cls,label,x="")=>`<button type="button"${cls?` class="${cls}"`:""} data-act="${act}" data-id="${id}"${x}>${label}</button>`;
   // #C1409 (Designer's F1): a called-off ask has one answer, Got it: no help, no note box, no OK or Change on a decision (OK would read as a pick).
-  // #C1463: that answer is labelled Close and is drawn by askHtml under the row, outside the fold (odClose), not here.
-  if(w.outdated)return "";
+  if(w.outdated)return cmpWrap(w.id,`<div class="cchoice btns">${b("done","ok","Close")}</div><div class="msg" id="msg-${id}" role="status"></div>`);
   const [choices,ph,act,label,hint]=opts
     // #C1268: the options sit in one grid, side by side at equal widths (CSS: .opt-grid), Something else after it.
     ?[`<div class="opt-grid${w.options.length>2?" many":""}" style="--n:${Math.min(w.options.length,4)}">${w.options.map(o=>{const pics=optShots(w,o.key),btn=`<button type="button" class="opt${o.recommended?" rec":""}" data-act="chose" data-choice="${esc(o.key)}" data-id="${id}"><b>${esc(o.key)}</b> ${esc(o.label)}${o.recommended?' <span class="recl">Manager\'s pick</span>':""}</button>`;
@@ -1943,7 +1938,8 @@ document.addEventListener("click",async e=>{const b=e.target.closest&&e.target.c
 function threadRow(id,now,where="panel",ask=null){const on=waitsOn(id,now),st=ask||on==="resolved"?null:threadState(id),card=st?threadCardAny(id):null;
   const nk=ask?askNeed(ask):null;
   const kind=ask?`<span class="kind ${esc(nk)}">${esc(Object.hasOwn(ASKLABEL,String(nk))?ASKLABEL[nk]:nk||"Ask")}</span>`:st?`<span class="kind ${st}">${TSTATE[st]}${card&&Number.isInteger(card.num)?`<span class="kn"> #C${card.num}</span>`:""}</span>`:`<span class="kind">${id.startsWith("t-")?esc((threadOf(id)[0].kind)||"thread"):"Thread"}</span>`;
-  return `<details class="w-item" data-id="th-${esc(id)}"><summary class="w-row">${kind}<div class="w-text">${ask||id.startsWith("t-")?"":"Reply to: "}${threadNum(id)?`<span class="t-numtxt">#T${threadNum(id)}</span> · `:""}<b class="t-name">${esc(threadName(id))}</b>${badge(on==="answered"&&!ask&&threadCard(id)&&openDecision(id)?"you":on)}${lateTag(id,now)}${pingHtml(id,now)}${ask?"":withLine(id,on==="lead")}</div><span class="age">${dur(now-threadLast(id))}<span class="ago"> ago</span> <span class="caret" aria-hidden="true">▸</span></span></summary>${threadHtml(id,where,ask?{hint:"Writing here reopens it.",decide:true}:{acts:true})}</details>`}
+  // #C1463: a thread that waits on him to read or answer is drawn open too (Needs you); the other lists stay folded.
+  return `<details class="w-item" data-id="th-${esc(id)}"${on==="you"||on==="answered"?" open data-open":""}><summary class="w-row">${kind}<div class="w-text">${ask||id.startsWith("t-")?"":"Reply to: "}${threadNum(id)?`<span class="t-numtxt">#T${threadNum(id)}</span> · `:""}<b class="t-name">${esc(threadName(id))}</b>${badge(on==="answered"&&!ask&&threadCard(id)&&openDecision(id)?"you":on)}${lateTag(id,now)}${pingHtml(id,now)}${ask?"":withLine(id,on==="lead")}</div><span class="age">${dur(now-threadLast(id))}<span class="ago"> ago</span> <span class="caret" aria-hidden="true">▸</span></span></summary>${threadHtml(id,where,ask?{hint:"Writing here reopens it.",decide:true}:{acts:true})}</details>`}
 function threadSets(now,q=rQuery){const ids=threadIds().filter(id=>(id.startsWith("t-")||!itemShown(id,now))&&threadHit(id,q));
   return {open:ids.filter(id=>waitsOn(id,now)==="lead").sort((a,b)=>threadLast(a)-threadLast(b)),
     answered:ids.filter(id=>waitsOn(id,now)==="answered").sort((a,b)=>threadLast(b)-threadLast(a)),
@@ -2095,7 +2091,7 @@ function applySending(now=Date.now()){if(typeof document.querySelectorAll!=="fun
     const gr=b.dataset&&b.dataset.gpa&&typeof b.closest==="function"?b.closest(".gp-row"):null;
     if(gr&&gr.classList.contains("pending")!==on)gr.classList.toggle("pending",on)})}
 // After a part is drawn again: each fold as the owner last left it, else as it was in that part (open: its data-ids).
-function restoreFolds(el,open){el.querySelectorAll("details[data-id]").forEach(d=>{const k=foldKey(d),want=folds.has(k)?folds.get(k):open.has(d.dataset.id);if(want!==d.open)d.open=want})}
+function restoreFolds(el,open){el.querySelectorAll("details[data-id]").forEach(d=>{const k=foldKey(d),want=folds.has(k)?folds.get(k):open.has(d.dataset.id)||!!(d.hasAttribute&&d.hasAttribute("data-open"));if(want!==d.open)d.open=want})}
 // #C1229: draws html into el, but leaves alone every top-level node whose html is what it drew last time, so a redraw never touches a row that did not
 // change (a selection inside it, and the Copy box beside it, stay). A node's last drawn html is kept on the node itself (_sig), because the live node
 // differs from it as soon as a fold is opened or a note is typed; only a changed, new or surplus node is replaced, added or removed.

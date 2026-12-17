@@ -219,14 +219,14 @@ test("the item row shows its gaps as a warning line", () => {
   assert.match(b.initRow(i), /class="gaps"[^>]*>Manager missed: no ETA/);
 });
 
-test("an Answer starts folded, showing its first lines; opening it shows all of it with Ack and the box (2026-10-18)", () => {
+test("an Answer is drawn open with Ack and the box, no click (#C1463, 12-17; it started folded from 2026-10-18)", () => {
   const html = renderWaitingHtml([{ id: "a1", kind: "answer", question: "Q?", text: "A.", since: Date.now(), done: false }]);
-  assert.match(html, /<details class="w-item" data-id="a1">/);
+  assert.match(html, /<details class="w-item" data-id="a1" open data-open>/);
   assert.match(html, /<div class="w-answer">A\.<\/div>/);
   assert.match(html, /data-act="ack"/);
 });
 
-test("a folded Answer is clipped to three lines by the page's styles", async () => {
+test("an Answer the owner shuts is clipped to three lines by the page's styles", async () => {
   const { readFileSync } = await import("node:fs");
   const css = readFileSync(new URL("../page/board.template.html", import.meta.url), "utf8");
   assert.match(css, /\.w-item:not\(\[open\]\) \.w-answer\{[^}]*-webkit-line-clamp:3/);

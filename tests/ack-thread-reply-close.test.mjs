@@ -1,5 +1,5 @@
 // #C1463: the owner could not act on ACK items: no reply box in a thread holding a click, and no Close for a called-off ask unless it was
-// opened (a redraw leaves a thread's click shut). Every thread of his keeps its box; a called-off ask keeps its Close under its row.
+// opened (a redraw left a thread's click shut). Every thread of his keeps its box, and asks and Needs you threads are drawn open.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { loadNames } from "./harness.mjs";
@@ -8,16 +8,13 @@ const NOW = Date.now();
 const CLICK = { id: "t200", kind: "action", since: NOW - 1000, text: "Set up the cutoff", from: "Manager", steps: ["Open the board"], thread: "t-100" };
 const CALLED_OFF = { ...CLICK, outdated: { by: "Manager", reason: "replaced" } };
 const setup = (click, messages = [{ id: "m1", thread: "t-100", from: "Manager", text: "Sorry, both are on me", at: NOW - 4000 }]) => {
-  const b = loadNames(["threadHtml", "askHtml"]);
+  const b = loadNames(["threadHtml", "askHtml", "threadRow"]);
   b.state.messages = messages;
   b.state.threads = [{ id: "t-100", num: 2331, title: "why twice" }];
   b.state.waiting = [click];
   return b;
 };
 const BOX = /data-tsend="t-100"/, ENDS = /data-tack="t-100"|data-tclose="t-100"/;
-// The part of a called-off ask that stays in sight with its row shut.
-const afterFold = (html) => html.slice(html.lastIndexOf("</details>"));
-
 test("a thread with a live click keeps its reply box, and no Ack or Close beside the click's Done", () => {
   const html = setup(CLICK).threadHtml("t-100", "panel", { acts: true });
   assert.match(html, BOX);
@@ -31,16 +28,46 @@ test("a called-off click holds nothing back: the thread has its box and its Ack"
   assert.match(html, ENDS);
 });
 
-test("a called-off ask's Close is under its row, outside the fold, once and only until it is answered", () => {
+// The owner's 12-17 rule: no click to see an ask's steps, buttons or box.
+const OPEN = /<details class="w-item[^"]*" data-id="[^"]+" open data-open>/;
+
+test("an ask is drawn open with its steps, its buttons and its box in sight", () => {
+  const b = setup(CLICK);
+  const html = b.askHtml(CLICK, new Set());
+  assert.match(html, OPEN);
+  assert.match(html, /<li>Open the board<\/li>/);
+  assert.match(html, /data-act="done" data-id="t200">Done<\/button>/);
+  assert.match(html, /id="note-t200"/);
+});
+
+test("a called-off ask is drawn open with its one Close, and no more once answered", () => {
   const b = setup(CALLED_OFF);
   const html = b.askHtml(CALLED_OFF, new Set());
+  assert.match(html, OPEN);
   assert.equal(html.split('data-act="done" data-id="t200"').length - 1, 1);
-  assert.match(afterFold(html), /data-act="done" data-id="t200">Close<\/button>/);
-  assert.match(afterFold(html), /id="msg-t200"/);
-  assert.match(b.threadHtml("t-100", "panel", { acts: true }), /data-act="done" data-id="t200">Close/);
+  assert.match(html, /data-act="done" data-id="t200">Close<\/button>/);
   const answered = { ...CALLED_OFF, response: { status: "done", at: NOW - 500 } };
   assert.doesNotMatch(setup(answered).askHtml(answered, new Set()), /data-act="done"/);
-  assert.doesNotMatch(b.askHtml(CLICK, new Set()), /od-close/, "a live ask has no extra button");
+});
+
+test("a thread row under Needs you is drawn open with its box; one waiting on the team stays folded", () => {
+  const you = setup(CLICK).threadRow("t-100", NOW);
+  assert.match(you, /<details class="w-item" data-id="th-t-100" open data-open>/);
+  assert.match(you, /data-tsend="t-100"/);
+  const b = setup(CLICK, [{ id: "m1", thread: "t-100", from: "Owner", text: "and now ?", at: NOW - 4000 }]);
+  b.state.waiting = [];
+  assert.match(b.threadRow("t-100", NOW), /<details class="w-item" data-id="th-t-100"><summary/);
+});
+
+test("a redraw keeps a fresh row open, and keeps one the owner shut", () => {
+  const b = loadNames(["restoreFolds", "folds"]);
+  const row = (id, attr) => ({ dataset: { id }, open: true, hasAttribute: (a) => attr && a === "data-open" });
+  const fresh = row("t200", true), plain = row("t201", false), shut = row("t202", true);
+  b.folds.set("t202", false);
+  b.restoreFolds({ querySelectorAll: () => [fresh, plain, shut] }, new Set());
+  assert.equal(fresh.open, true);
+  assert.equal(plain.open, false, "a row not drawn open and not left open is shut");
+  assert.equal(shut.open, false);
 });
 
 test("a called-off ask with words under it has a box to reply in", () => {
