@@ -87,12 +87,12 @@ test("control: an ordinary ask beside an outdated one is counted and still has C
   assert.match(b.askHtml(rearm("r1"), new Set()), /data-copy="watch the flight board at the board&#39;s address"/);
 });
 
-test("the owner's close is still there (Got it), and once closed it is settled, still drawn Outdated in red", () => {
+test("the owner's Close is still there, and once closed it is settled, still drawn Outdated in red", () => {
   const w = term("a1", { outdated: out() });
   const b = board([w]);
   const open = b.askHtml(w, new Set());
-  assert.match(open, /data-act="done" data-id="a1">Got it<\/button>/);
-  // Designer's F1: Got it is the only answer: no help button, no note box.
+  assert.match(open, /data-act="done" data-id="a1">Close<\/button>/);
+  // Designer's F1: Close is the only answer: no help button, no note box.
   assert.doesNotMatch(open, /data-act="help"|<textarea|Something went wrong/, "a called-off ask has one answer");
   assert.equal((open.match(/<button type="button"[^>]*data-act=/g) || []).length, 1);
   assert.equal(b.needsYou(w, T), true);
@@ -107,11 +107,11 @@ test("the owner's close is still there (Got it), and once closed it is settled, 
   assert.doesNotMatch(html, /data-copy/);
 });
 
-// Designer's F1: whatever the ask's kind, a called-off ask offers Got it and nothing else (an OK would read as a pick).
-test("a called-off decision offers Got it only: no OK, no Change something, no option buttons, no note box", () => {
+// Designer's F1: whatever the ask's kind, a called-off ask offers Close and nothing else (an OK would read as a pick).
+test("a called-off decision offers Close only: no OK, no Change something, no option buttons, no note box", () => {
   const d = { id: "d1", kind: "decision", text: "Pick one", since: T - 9e5, options: [{ key: "A", label: "Red" }, { key: "B", label: "Blue" }], outdated: out() };
   const html = board([d]).askHtml(d, new Set());
-  assert.match(html, /data-act="done" data-id="d1">Got it<\/button>/);
+  assert.match(html, /data-act="done" data-id="d1">Close<\/button>/);
   assert.doesNotMatch(html, /data-act="ok"|data-act="change"|data-act="chose"|data-act="help"|<textarea|class="other"/);
   const ordinary = board([{ ...d, outdated: undefined }]).askHtml({ ...d, outdated: undefined }, new Set());
   assert.match(ordinary, /data-act="chose"/, "control: an ordinary decision keeps its options");
