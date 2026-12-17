@@ -1,0 +1,1 @@
+LOOK-OK board-ack-dup (#C1462, #C1463). F1 and F2 fixed: a thread with a called-off click shows one green Close; a live click in a thread shows only its note box. #T2327 shows once; asks and Needs you rows open; no sideways scroll (Chromium and WebKit, light and dark, 1280 and 390).
