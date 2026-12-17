@@ -974,9 +974,12 @@ function askNeed(w){const k=w&&w.kind;if(!w||!answeredAsk(w))return k;
 // closed or replied (their item is no longer on the board).
 // What Needs you holds: the open asks on the owner (Later has its own tab) and the threads Manager answered. Its list and
 // its pill both come from here (#C366: the pill read 1 over "Nothing to do now.").
-function youItems(now,q){const s=threadSets(now,q),clicks=threadIds().filter(id=>clickIn(id,now).length&&!s.answered.includes(id)&&threadHit(id,q));
-  return {asks:state.waiting.filter(w=>!inThread(w)&&waitsOn(w.id,now)==="you"&&!isLater(w,now)&&askHit(w,q)).sort((a,b)=>(num(a.since)??0)-(num(b.since)??0)),
-  answered:[...clicks,...s.answered]}}
+// #C1462 (the owner: #T2327's conversation showed twice, as its ask and again as a "Reply to" row): a thread whose ask is already listed
+// here draws its open click inside that ask's thread (threadHtml), so it gets no second row.
+function youItems(now,q){const s=threadSets(now,q),
+  asks=state.waiting.filter(w=>!inThread(w)&&waitsOn(w.id,now)==="you"&&!isLater(w,now)&&askHit(w,q)).sort((a,b)=>(num(a.since)??0)-(num(b.since)??0)),
+  listed=new Set(asks.map(w=>w.id)),clicks=threadIds().filter(id=>clickIn(id,now).length&&!s.answered.includes(id)&&!listed.has(id)&&threadHit(id,q));
+  return {asks,answered:[...clicks,...s.answered]}}
 // #C665 (the owner via the lead: "one ask at a time" is now "one question at a time"; installs and clicks are queued, never held
 // back): the questions (decisions, answers, sessions) come first, in the order asked; the clicks and installs (kind action) follow
 // under a "Your queue" line, numbered in the order he should do them (oldest first, as asked). qn is the number on the ask's label.
