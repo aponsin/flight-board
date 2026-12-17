@@ -15,17 +15,34 @@ const setup = (click, messages = [{ id: "m1", thread: "t-100", from: "Manager", 
   return b;
 };
 const BOX = /data-tsend="t-100"/, ENDS = /data-tack="t-100"|data-tclose="t-100"/;
-test("a thread with a live click keeps its reply box, and no Ack or Close beside the click's Done", () => {
+// Designer F1, F2 on 0381ae26: one green answer and one box in a thread that holds a click.
+const boxes = (html) => (html.match(/<textarea/g) || []).length;
+const greens = (html) => (html.match(/<button type="button" class="ok" data-(?:act="(?:done|ack)"|tack=|tclose=)/g) || []).length;
+
+test("a thread with a live click has one box, the click's note, and one green answer, its Done", () => {
   const html = setup(CLICK).threadHtml("t-100", "panel", { acts: true });
-  assert.match(html, BOX);
-  assert.match(html, /<textarea/);
+  assert.match(html, /id="note-t200"/);
+  assert.doesNotMatch(html, BOX);
   assert.doesNotMatch(html, ENDS);
+  assert.equal(boxes(html), 1);
+  assert.equal(greens(html), 1);
 });
 
-test("a called-off click holds nothing back: the thread has its box and its Ack", () => {
+test("a called-off click leaves its Close as the one green answer and the thread's box as the one box", () => {
   const html = setup(CALLED_OFF).threadHtml("t-100", "panel", { acts: true });
   assert.match(html, BOX);
-  assert.match(html, ENDS);
+  assert.doesNotMatch(html, ENDS);
+  assert.equal(boxes(html), 1);
+  assert.equal(greens(html), 1);
+  const closed = setup({ ...CALLED_OFF, response: { status: "done", at: NOW - 500 } }).threadHtml("t-100", "panel", { acts: true });
+  assert.match(closed, ENDS, "the thread's Ack is back once it is closed");
+  assert.match(closed, BOX);
+});
+
+test("a called-off click with words of its own adds no second box inside the thread", () => {
+  const b = setup(CALLED_OFF);
+  b.state.messages.push({ id: "m3", thread: "t200", from: "Manager", text: "called off", at: NOW - 3000 });
+  assert.equal(boxes(b.threadHtml("t-100", "panel", { acts: true })), 1);
 });
 
 // The owner's 12-17 rule: no click to see an ask's steps, buttons or box.
@@ -53,7 +70,7 @@ test("a called-off ask is drawn open with its one Close, and no more once answer
 test("a thread row under Needs you is drawn open with its box; one waiting on the team stays folded", () => {
   const you = setup(CLICK).threadRow("t-100", NOW);
   assert.match(you, /<details class="w-item" data-id="th-t-100" open data-open>/);
-  assert.match(you, /data-tsend="t-100"/);
+  assert.match(you, /id="note-t200"/);
   const b = setup(CLICK, [{ id: "m1", thread: "t-100", from: "Owner", text: "and now ?", at: NOW - 4000 }]);
   b.state.waiting = [];
   assert.match(b.threadRow("t-100", NOW), /<details class="w-item" data-id="th-t-100"><summary/);

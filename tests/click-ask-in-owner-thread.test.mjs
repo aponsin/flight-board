@@ -89,12 +89,12 @@ test("page: an open click that names the owner's thread sits in that thread, whi
   assert.match(html, /data-copy=/);
 });
 
-// Designer F1 on 7b72da97: two green answers stacked. While the click is open the ask's Done is the one green answer (#C1463: the thread keeps its reply box).
-test("page: while the click is open the thread has no Ack or Close of its own (#C1463: it keeps its reply box); the ask's Done stays, and they return once he presses Done", () => {
+// Designer F1 on 7b72da97: two green answers and two Send boxes stacked. While the click is open the ask's Done and note are the one answer.
+test("page: while the click is open the thread has no Ack, Close or reply box of its own; the ask's Done stays, and they return once he presses Done", () => {
   const open = owned().threadHtml("t-100", "panel", { acts: true });
   assert.match(open, /data-copy=/, "the click is drawn");
   assert.equal(/data-tack=|data-tclose=/.test(open), false, "no thread Ack or Close beside the click");
-  assert.match(open, /data-tsend="t-100"/, "#C1463: the reply box stays");
+  assert.equal(/data-tsend="t-100"/.test(open), false, "no second box beside the click's note");
   const done = owned({ response: { status: "done", at: NOWP, taken: false } }).threadHtml("t-100", "panel", { acts: true });
   assert.match(done, /data-tclose="t-100"|data-tack="t-100"/, "the thread's own button is back after Done");
   assert.match(done, /data-tsend="t-100"/, "and its reply box");
