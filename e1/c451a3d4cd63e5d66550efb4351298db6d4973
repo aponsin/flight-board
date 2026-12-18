@@ -1,0 +1,1 @@
+SECURE: re-tip of ebc50c94, tests only. Both INFOs closed: the served page has no outside link and the test passes with outside names blocked; a failed start stops the browser and removes its folder, then throws. Suite green; 3 of 3 mutants caught.
