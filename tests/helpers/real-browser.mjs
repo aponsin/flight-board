@@ -70,17 +70,30 @@ async function connect(wsUrl) {
 }
 
 // Starts the browser. Returns { open({ width, height, seed }) -> page, close() }.
-export async function startBrowser({ binary = findBrowser() } = {}) {
+export async function startBrowser({ binary = findBrowser(), portWaitMs = 20000 } = {}) {
   if (!binary) throw new Error("no browser found");
+  // The page's web fonts (its FONTS block) are left out of the page served here: the test calls no outside host, and works offline.
+  const html = buildPage(TEMPLATE, CONFIG).replace(/<!--FONTS-->[\s\S]*?<!--END_FONTS-->/, "");
   const dir = mkdtempSync(join(tmpdir(), "rb-"));
   const child = spawn(binary, ["--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check", "--disable-extensions", "--disable-background-networking",
     "--remote-debugging-port=0", `--user-data-dir=${dir}`, "about:blank"], { stdio: "ignore" });
   const exited = new Promise((r) => child.once("exit", r));
-  const portFile = join(dir, "DevToolsActivePort");
-  const wsUrl = await until(() => { try { const [port, path] = readFileSync(portFile, "utf8").trim().split("\n"); return port && path ? `ws://127.0.0.1:${port}${path}` : null; } catch { return null; } }, "the browser's DevTools port", 20000);
-  const cdp = await connect(wsUrl);
-  const html = buildPage(TEMPLATE, CONFIG);
-  const server = await serve(html);
+  let cdp = null, server = null;
+  // Stops everything started so far: the socket, the browser (killed if it will not end), the page server, the profile folder.
+  const stop = async () => {
+    cdp?.close();
+    if (child.exitCode === null && child.signalCode === null) { child.kill("SIGTERM"); await Promise.race([exited, sleep(5000).then(() => child.kill("SIGKILL"))]); }
+    await exited;
+    await server?.close();
+    rmTemp(dir);
+  };
+  // A start that fails once the browser is running (no DevTools port in time, a socket that will not open) stops it and removes its folder, then throws.
+  try {
+    const portFile = join(dir, "DevToolsActivePort");
+    const wsUrl = await until(() => { try { const [port, path] = readFileSync(portFile, "utf8").trim().split("\n"); return port && path ? `ws://127.0.0.1:${port}${path}` : null; } catch { return null; } }, "the browser's DevTools port", portWaitMs);
+    cdp = await connect(wsUrl);
+    server = await serve(html);
+  } catch (e) { await stop(); throw e; }
   const pages = [];
   async function open({ width = 1280, height = 900, seed = {} } = {}) {
     const { targetId } = await cdp.send("Target.createTarget", { url: "about:blank" });
@@ -123,12 +136,7 @@ export async function startBrowser({ binary = findBrowser() } = {}) {
     open,
     async close() {
       await Promise.all(pages.map((p) => p.close()));
-      cdp.close();
-      child.kill("SIGTERM");
-      await Promise.race([exited, sleep(5000).then(() => child.kill("SIGKILL"))]);
-      await exited;
-      await server.close();
-      rmTemp(dir);
+      await stop();
     },
   };
 }

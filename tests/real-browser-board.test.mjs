@@ -5,7 +5,21 @@
 // It runs at laptop and phone width. No Chrome, Chromium or Edge on the machine: it says so and skips (BOARD_REQUIRE_BROWSER=1 makes that a failure).
 import test, { describe, before, after } from "node:test";
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { existsSync, readdirSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { findBrowser, startBrowser } from "./helpers/real-browser.mjs";
+
+// A start that fails after the browser is running (here a "browser" that stays up and never opens a DevTools port) ends with an error, and leaves no process and no folder behind
+// (Security's INFO on ebc50c94: it used to leave both, and the suite hung). Needs no real browser, only /usr/bin/yes.
+test("a browser start that fails stops the browser and removes its folder", { skip: existsSync("/usr/bin/yes") ? false : "no /usr/bin/yes" }, async () => {
+  const folders = () => readdirSync(tmpdir()).filter((n) => n.startsWith("rb-"));
+  const before = folders();
+  await assert.rejects(startBrowser({ binary: "/usr/bin/yes", portWaitMs: 400 }), /timed out waiting for the browser's DevTools port/);
+  assert.deepEqual(folders(), before, "its profile folder is gone");
+  const ps = spawnSync("ps", ["-axo", "command"], { encoding: "utf8" }).stdout;
+  assert.doesNotMatch(ps, /\/usr\/bin\/yes --headless=new/, "the process is gone");
+});
 
 const binary = findBrowser();
 if (!binary && process.env.BOARD_REQUIRE_BROWSER) throw new Error("BOARD_REQUIRE_BROWSER is set but no Chrome, Chromium or Edge was found (BOARD_TEST_BROWSER names one)");
@@ -78,6 +92,12 @@ describe("the board page in a real browser", { skip: SKIP, timeout: 180000 }, ()
     await page.waitFor(`true`);
     await new Promise((r) => setTimeout(r, 300));
     assert.equal(page.problems.length, 2, page.problems.join(" | "));
+    await page.close();
+  });
+
+  test("the page served calls no outside host: its web fonts are left out, so the test runs offline", async () => {
+    const page = await browser.open({ width: 1280 });
+    assert.equal(await page.eval(`document.querySelectorAll('link[href^="http"]').length`), 0);
     await page.close();
   });
 
