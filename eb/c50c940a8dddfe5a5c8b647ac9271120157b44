@@ -1,0 +1,2 @@
+PASS Quick: board-real-browser-check #C1465 line from 9d11aab3b13c2800a71a2f64e7d3dc0acc636fba; tests only, no page change; suite 4033 pass 0 fail 1 skipped, the browser test ran; 9/9 page mutants killed by the browser test alone (restoreFolds bug of 12-17, owner's fold, asks and thread rows folded, double row, second green, box count both ways, page throw); a browser that won't start fails in 20 s; INFO: startBrowser leaves the process and temp folder when the port wait times out; Checker 2
+signed-by: Checker 2
