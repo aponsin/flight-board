@@ -1,0 +1,1 @@
+- The browser cleanup test now stops its decoy process and removes its decoy folder whether it passes, fails or is killed, so a failing run leaves nothing on the machine. Tests only. (#C1468)
