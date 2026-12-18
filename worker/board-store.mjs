@@ -1,6 +1,6 @@
 // Board store operations on D1 (#C719). Every write goes through the rules in board-rules.mjs in the same call; a refusal is
 // logged (rule, card, who, time) and returned, nothing is written. `db` is a D1 binding (or tests/helpers/d1-sqlite.mjs).
-import { pausedDepLanded, PAUSE_DEP_END, openDecisionHolds, DECISION_ROW, decisionRowKept, rcOffWakes, RC_OFF_CARD, landedUnbuilt, reviewLateWakes, REVIEW_LATE_MARK, reworkTriggered, signoffClears, reviewHoldRole, staleCopies, COPY_CARD, E2E_CARD, TRUTH_CARD, truthWake, e2eWake, e2eWakeLine, staleMsOf, holdEndRefusal, autoHoldEnd, heldWakes, endedHolds, holdWords, phaseMedians, slowWakes, SLOW_ROW_END, outOfOrderWork, ORDER_ROW_END, askRefusal, cardWriteRefusal, closeRefusal, withdrawRefusal, outdatedRefusal, replacedByNum, answerShapeRefusal, messageExtrasRefusal, listWriteRefusal, evidenceRefusal, liveNow, historyRows, whoForPhase, PHASES, stalledWaits, stallMsOf, shipSlowMsOf, quotaHold, postedFreshMsOf, copyStaleMsOf, landedUnbuiltMsOf, holdNoEndMsOf, autoCloseMsOf, quotaOutPctOf, stepRefusal, stackSwitchRefusal, reviewClaimRefusal, queueWriteRefusal, queueMoveRefusal, pullOutRefusal, groupMoveRefusal, groupRenameRefusal, moveToGroupRefusal, slugOfName, groupPastBuild, slotKeyOf, SLOT_PREFIX, hasPlace, groupCompare, orderListOf, agentRank, isRework, startedGroupSet, groupOf, queueRank, dependsNotLive, ASK_PARTS, ASK_OPTIONAL_PARTS, APPROVE, PROBE_CARD_ID, PROBE_CARD_ID_MAX, isBoardCard, typedOther, zTimeRefusal, inlineListRefusal, installWaitStep, INSTALL_WAIT, movedOnAsks, AUTO_CLOSED_BY, DONE_EVIDENCE, AGENT_STALL, agentStallRow, agentStallOf, raisedIssues, unexplainedStepBack, issueTotal, REASON_COUNTER, sweepAsk, SWEEP_TITLE } from "./board-rules.mjs";
+import { pausedDepLanded, PAUSE_DEP_END, openDecisionHolds, DECISION_ROW, decisionRowKept, rcOffWakes, RC_OFF_CARD, landedUnbuilt, reviewLateWakes, REVIEW_LATE_MARK, reworkTriggered, signoffClears, reviewHoldRole, staleCopies, COPY_CARD, E2E_CARD, TRUTH_CARD, truthWake, e2eWake, e2eWakeLine, staleMsOf, holdEndRefusal, autoHoldEnd, holdLine, heldWakes, endedHolds, holdWords, phaseMedians, slowWakes, SLOW_ROW_END, outOfOrderWork, ORDER_ROW_END, askRefusal, cardWriteRefusal, closeRefusal, withdrawRefusal, outdatedRefusal, replacedByNum, answerShapeRefusal, messageExtrasRefusal, listWriteRefusal, evidenceRefusal, liveNow, historyRows, whoForPhase, PHASES, stalledWaits, stallMsOf, shipSlowMsOf, quotaHold, postedFreshMsOf, copyStaleMsOf, landedUnbuiltMsOf, holdNoEndMsOf, autoCloseMsOf, quotaOutPctOf, stepRefusal, stackSwitchRefusal, reviewClaimRefusal, queueWriteRefusal, queueMoveRefusal, pullOutRefusal, groupMoveRefusal, groupRenameRefusal, moveToGroupRefusal, slugOfName, groupPastBuild, slotKeyOf, SLOT_PREFIX, hasPlace, groupCompare, orderListOf, agentRank, isRework, startedGroupSet, groupOf, queueRank, dependsNotLive, ASK_PARTS, ASK_OPTIONAL_PARTS, APPROVE, PROBE_CARD_ID, PROBE_CARD_ID_MAX, isBoardCard, typedOther, zTimeRefusal, inlineListRefusal, installWaitStep, INSTALL_WAIT, movedOnAsks, AUTO_CLOSED_BY, DONE_EVIDENCE, AGENT_STALL, agentStallRow, agentStallOf, raisedIssues, unexplainedStepBack, issueTotal, REASON_COUNTER, sweepAsk, SWEEP_TITLE } from "./board-rules.mjs";
 import { classifySend, nudgeLine, shouldSend, wakeStatus, shouldTellOwner, wakeLimits } from "./wake-rules.mjs";
 import { readFiles, screenshotsRefusal, parseShot, derivedFor, SAVE_COMMAND, filesRefusal, linkFiles } from "./file-store.mjs";
 import { noteShip, readShips } from "./compat-ships.mjs";
@@ -88,10 +88,13 @@ export async function createCard(db, now, who, fields, opts = {}) {
   if (floorBad) return refuse(db, now, floorBad, fields.id, who);
   const num = await mint(db, "C");
   const row = COLUMNS.map((c) => (c in fields ? bool(fields[c]) : null) ?? defaultFor(c));
+  const holdUntil = autoHoldEnd(fields, null, now, holdNoEndMsOf(await knobsStored(db)));
   await db.prepare(`INSERT INTO cards (id, num, ${COLUMNS.join(", ")}, issues_at, held_at, hold_until, created_at, updated_at) VALUES (?, ?, ${COLUMNS.map(() => "?").join(", ")}, ?, ?, ?, ?, ?)`)
-    .bind(fields.id, num, ...row, fields.issues ? now : null, holdWords(fields) ? now : null, autoHoldEnd(fields, null, now, holdNoEndMsOf(await knobsStored(db))), now, now).run();
+    .bind(fields.id, num, ...row, fields.issues ? now : null, holdWords(fields) ? now : null, holdUntil, now, now).run();
   if (typeof fields.batch === "string" && fields.batch.trim()) await ensureGroup(db, now, who, fields.batch);
-  return { ok: true, id: fields.id, num };
+  // #C1467: a waiting_on that holds the new card is answered with who it stops and until when.
+  const line = holdLine(fields, { waiting_on: fields.waiting_on, owner_role: fields.owner_role, check_at: fields.check_at, hold_end: fields.hold_end }, holdUntil);
+  return { ok: true, id: fields.id, num, ...(line ? { hold: line } : {}) };
 }
 // #C1169 (11-17: a card was carded against DATA.md:131 without checking it; the owner: cards about the flight-board must match the first-level principles; principles 1
 // and 5: a note is not a rule, refuse early): a flight-board card is written with `contract`, the principle numbers and DATA.md rows or definitions it touches, and
@@ -228,13 +231,15 @@ export async function updateCard(db, now, who, fields, opts = {}) {
   if (who !== "owner" && !keys.includes("queue_pos") && typeof fields.owner_role === "string" && fields.owner_role !== card.owner_role) sets.push("queue_pos = NULL", "queue_set_by = NULL", "queue_set_at = NULL");
   // #C1008: a card put in a group again is no longer "pulled out".
   if (keys.includes("batch") && typeof fields.batch === "string" && fields.batch) sets.push("pulled_from = NULL", "pulled_by = NULL", "pulled_at = NULL");
+  let holdUntil = null;
   // When the hold began: set by the write that makes the card held, kept while it stays held, cleared (with its end) when it is lifted.
   if (keys.includes("waiting_on") || keys.includes("blocked_reason")) {
     const after = { waiting_on: "waiting_on" in fields ? fields.waiting_on : card.waiting_on, blocked_reason: "blocked_reason" in fields ? fields.blocked_reason : card.blocked_reason };
     sets.push("held_at = ?"); vals.push(holdWords(after) ? (holdWords(card) ? card.held_at ?? now : now) : null);
     if (!holdWords(after) && !("hold_end" in fields)) sets.push("hold_end = NULL");
     // a waiting_on with no explicit end gets one from the store (now + 2 h, renewed by each such write); lifting the hold, or an explicit end, clears it
-    sets.push("hold_until = ?"); vals.push(holdWords(after) ? autoHoldEnd(fields, card, now, holdNoEndMsOf(await knobsStored(db))) : null);
+    holdUntil = holdWords(after) ? autoHoldEnd(fields, card, now, holdNoEndMsOf(await knobsStored(db))) : null;
+    sets.push("hold_until = ?"); vals.push(holdUntil);
   }
   await db.prepare(`UPDATE cards SET ${sets.join(", ")}, updated_at = ? WHERE id = ?`).bind(...vals, now, id).run();
   // #C1299: a card put in a group has the group's number minted (a new group gets its #G number here) and loses a single card's own place in the order list.
@@ -261,7 +266,9 @@ export async function updateCard(db, now, who, fields, opts = {}) {
       await db.prepare("UPDATE evidence SET value = ? WHERE key = ?").bind(JSON.stringify(cleared), `cards.${id}`).run();
     }
   }
-  return { ok: true, id, changed: keys.length + (fields.done === true ? 1 : 0) };
+  // #C1467: a write that sets waiting_on and leaves the card held answers who it stops and until when (holdLine); a write that does not touch waiting_on, or lifts it, adds nothing.
+  const line = holdLine(fields, { waiting_on: fields.waiting_on, owner_role: "owner_role" in fields ? fields.owner_role : card.owner_role, check_at: "check_at" in fields ? fields.check_at : card.check_at, hold_end: "hold_end" in fields ? fields.hold_end : card.hold_end }, holdUntil);
+  return { ok: true, id, changed: keys.length + (fields.done === true ? 1 : 0), ...(line ? { hold: line } : {}) };
 }
 
 // An ask of one of the eight types. The parts of the type go in body as JSON; the store mints the #T number.
