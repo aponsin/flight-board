@@ -70,11 +70,12 @@ async function connect(wsUrl) {
 }
 
 // Starts the browser. Returns { open({ width, height, seed }) -> page, close() }.
-export async function startBrowser({ binary = findBrowser(), portWaitMs = 20000 } = {}) {
+// dir: the browser's profile folder, which a caller that wants to know it (to look for it, or for the process that has it) makes itself; it is removed when the browser stops.
+export async function startBrowser({ binary = findBrowser(), portWaitMs = 20000, dir: given = null } = {}) {
   if (!binary) throw new Error("no browser found");
   // The page's web fonts (its FONTS block) are left out of the page served here: the test calls no outside host, and works offline.
   const html = buildPage(TEMPLATE, CONFIG).replace(/<!--FONTS-->[\s\S]*?<!--END_FONTS-->/, "");
-  const dir = mkdtempSync(join(tmpdir(), "rb-"));
+  const dir = given ?? mkdtempSync(join(tmpdir(), "rb-"));
   const child = spawn(binary, ["--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check", "--disable-extensions", "--disable-background-networking",
     "--remote-debugging-port=0", `--user-data-dir=${dir}`, "about:blank"], { stdio: "ignore" });
   const exited = new Promise((r) => child.once("exit", r));

@@ -5,20 +5,34 @@
 // It runs at laptop and phone width. No Chrome, Chromium or Edge on the machine: it says so and skips (BOARD_REQUIRE_BROWSER=1 makes that a failure).
 import test, { describe, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
-import { existsSync, readdirSync } from "node:fs";
+import { spawn, spawnSync } from "node:child_process";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { findBrowser, startBrowser } from "./helpers/real-browser.mjs";
 
 // A start that fails after the browser is running (here a "browser" that stays up and never opens a DevTools port) ends with an error, and leaves no process and no folder behind
 // (Security's INFO on ebc50c94: it used to leave both, and the suite hung). Needs no real browser, only /usr/bin/yes.
-test("a browser start that fails stops the browser and removes its folder", { skip: existsSync("/usr/bin/yes") ? false : "no /usr/bin/yes" }, async () => {
-  const folders = () => readdirSync(tmpdir()).filter((n) => n.startsWith("rb-"));
-  const before = folders();
-  await assert.rejects(startBrowser({ binary: "/usr/bin/yes", portWaitMs: 400 }), /timed out waiting for the browser's DevTools port/);
-  assert.deepEqual(folders(), before, "its profile folder is gone");
-  const ps = spawnSync("ps", ["-axo", "command"], { encoding: "utf8" }).stdout;
-  assert.doesNotMatch(ps, /\/usr\/bin\/yes --headless=new/, "the process is gone");
+// #C1466 (Security's and Checker 2's INFO on e1c451a3): it looks only at its own folder and the process that has it, so another suite running at the same moment, with its own rb- folder
+// and its own browser, cannot fail it. A decoy of each is set up here, and must be left alone.
+test("a browser start that fails stops its own browser and removes its own folder, and touches no other", { skip: existsSync("/usr/bin/yes") ? false : "no /usr/bin/yes" }, async () => {
+  const running = (dir) => spawnSync("ps", ["-axo", "command"], { encoding: "utf8" }).stdout.split("\n").some((l) => l.includes(`--user-data-dir=${dir}`));
+  const decoyDir = mkdtempSync(join(tmpdir(), "rb-decoy-"));
+  const decoy = spawn("/usr/bin/yes", ["--headless=new", `--user-data-dir=${decoyDir}`], { stdio: "ignore" });
+  const dir = mkdtempSync(join(tmpdir(), "rb-own-"));
+  try {
+    await new Promise((r) => setTimeout(r, 100));
+    assert.equal(running(decoyDir), true, "the decoy browser is up");
+    await assert.rejects(startBrowser({ binary: "/usr/bin/yes", portWaitMs: 400, dir }), /timed out waiting for the browser's DevTools port/);
+    assert.equal(existsSync(dir), false, "its own profile folder is gone");
+    assert.equal(running(dir), false, "its own process is gone");
+    assert.equal(existsSync(decoyDir), true, "another rb- folder is left alone");
+    assert.equal(running(decoyDir), true, "another browser is left running");
+  } finally {
+    decoy.kill("SIGKILL");
+    rmSync(decoyDir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 const binary = findBrowser();
