@@ -1,0 +1,2 @@
+PASS Quick: board-real-browser-check #C1465 line from 9d11aab3b13c2800a71a2f64e7d3dc0acc636fba; tests only, no page change; suite 4035 pass 0 fail 1 skipped, the browser test ran; 9/9 page mutants and 5/5 cleanup mutants killed; dead DevTools port probed: throws, no process or folder left; INFO: the cleanup test looks at every rb- folder and yes process on the machine, so two overlapping runs can fail it falsely; Checker 2
+signed-by: Checker 2
