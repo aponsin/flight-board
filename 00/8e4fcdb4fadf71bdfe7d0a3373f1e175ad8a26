@@ -1,0 +1,2 @@
+PASS Quick: hold-write-says-who-v2 #C1467 line from 2a1f92fbc239e1a9e2ce2f165a7add246e97fd99; F1-F3 fixed, the line matches the real dispatchInput in my own 5-case repro; suite 4048 pass 0 fail 1 skipped; mutation 19/22 killed by the card's test file; INFO: a closed hold_end read from an outdated ask, a dropped card or a live card is untested there (N12 N13 N15); on a paused card, or a blocked one whose end has passed, the line still says every role but Checker while the dispatch skips it for all; heldFromRole is exported but unused; Checker 2
+signed-by: Checker 2
