@@ -1,0 +1,2 @@
+PASS Quick: board-ack-dup #C1462 #C1463 ack-thread-no-reply-close line from a41ba7319ac1cb90d53093ff3485e56da8753d6e; suite 4030 pass 0 fail 1 skipped; mutation 14/14 killed (listed-ask filter, asks drawn open + data-open, restoreFolds keeps the owner's fold, Needs-you thread rows open, one green answer and one box beside a live or called-off click, Close label); no new unescaped value in the page; Checker 2
+signed-by: Checker 2
