@@ -1,0 +1,1 @@
+- A card write that sets a waiting_on now answers with one line saying who the words hold the card for, until when, and that a progress note belongs in next_note. The hold rule itself is unchanged. (#C1467)

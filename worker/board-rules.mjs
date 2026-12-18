@@ -810,6 +810,22 @@ export function hasExplicitEnd(fields, existing) {
 export function autoHoldEnd(fields, existing, now, holdMs = HOLD_NO_END_AFTER_MS) {
   return heldWord(fields.waiting_on) && !heldWord(fields.blocked_reason) && !hasExplicitEnd(fields, existing) ? now + holdMs : null;
 }
+// #C1467 (2026-12-18: Manager wrote waiting_on "Two full test suites running together (Boardsmith)" as a progress note; the words start with no role, so by #C1164 they held the card for
+// everyone, the dispatch sent it to neither reviewer for 2 h, and the write answered only ok): when a write that SETS waiting_on leaves a card held, the tool's answer carries ONE plain line:
+// who the words hold the card for, when the hold ends, and that a progress note belongs in next_note. The hold rule itself is unchanged (held-by.mjs). `fields` is the write, `after` the card as it
+// stands once written (waiting_on, owner_role, check_at, hold_end), `holdUntil` the store's end for it (null when the card has an explicit end). null when there is nothing to say: the write does not
+// touch waiting_on, or lifts it (empty words). The owner's own pointer gets the line too: it says the owner is not held.
+const when = (ms) => new Date(ms).toISOString().slice(0, 16).replace("T", " ") + " UTC";
+export function holdLine(fields, after, holdUntil) {
+  if (!fields || !("waiting_on" in fields) || !after || !heldWord(after.waiting_on)) return null;
+  const words = after.waiting_on.trim(), owner = after.owner_role || "the owner";
+  const named = ROSTER_ROLES.find((r) => !isHeldBy(after, r)) ?? null; // the role the words start with: the one isHeldBy does not hold the card for
+  const who = named === owner ? `every role but ${owner}, the owner, so the owner is not held` : named ? `${owner} and every role but ${named}` : `${owner} and every reviewer, because the words start with no role`;
+  const end = Number.isInteger(after.check_at) && after.check_at > 0 ? `until ${when(after.check_at)} (its check date)`
+    : heldWord(after.hold_end) ? `until ${after.hold_end} closes`
+      : Number.isInteger(holdUntil) && holdUntil > 0 ? `until ${when(holdUntil)} (the store's end)` : "with no end set";
+  return `waiting_on "${words.slice(0, 60)}" holds this card for ${who}: they are not sent it ${end}. A progress note belongs in next_note; start waiting_on with the role it waits on, or leave it empty.`;
+}
 // #C915 (b): a hold is OPEN while its end has not come: a hold_end naming an ask that is not closed (or a card not dropped or live; one the
 // store cannot find stays open), or a check_at still in the future. `endsPassed` is the Set of hold_end ids whose closing has happened.
 // An open hold is somebody's decision, not a stall and not a dispatch (collector/store-dispatch.mjs holdOpen is the same rule; a test pins it).
