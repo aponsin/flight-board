@@ -33,6 +33,14 @@ export async function refuse(db, now, refusal, cardId, who) {
   return { ok: false, refused: refusal };
 }
 
+// #C1467: whether the ask or card a hold_end names has closed (the same reading as the store's own pass over held cards below, and the dispatch's endPassed): an id the board does not hold stays open.
+const holdRefClosed = async (db, ref) => {
+  if (typeof ref !== "string" || !ref.trim()) return false;
+  const ask = await db.prepare("SELECT closed_at, outdated_at FROM asks WHERE id = ?").bind(ref).first();
+  if (ask) return !!(ask.closed_at || ask.outdated_at);
+  const card = await db.prepare("SELECT dropped, done_at FROM cards WHERE id = ?").bind(ref).first();
+  return !!card && (!!card.dropped || !!card.done_at || (await evidenceOf(db, `cards.${ref}`))?.lit?.[0] === "live");
+};
 const evidenceOf = async (db, key) => {
   const r = await db.prepare("SELECT value FROM evidence WHERE key = ?").bind(key).first();
   try { return r ? JSON.parse(r.value) : null; } catch { return null; }
@@ -93,7 +101,7 @@ export async function createCard(db, now, who, fields, opts = {}) {
     .bind(fields.id, num, ...row, fields.issues ? now : null, holdWords(fields) ? now : null, holdUntil, now, now).run();
   if (typeof fields.batch === "string" && fields.batch.trim()) await ensureGroup(db, now, who, fields.batch);
   // #C1467: a waiting_on that holds the new card is answered with who it stops and until when.
-  const line = holdLine(fields, { waiting_on: fields.waiting_on, owner_role: fields.owner_role, check_at: fields.check_at, hold_end: fields.hold_end }, holdUntil);
+  const line = holdLine({ waiting_on: fields.waiting_on, owner_role: fields.owner_role, check_at: fields.check_at, hold_end: fields.hold_end }, { now, holdUntil, refClosed: await holdRefClosed(db, fields.hold_end) });
   return { ok: true, id: fields.id, num, ...(line ? { hold: line } : {}) };
 }
 // #C1169 (11-17: a card was carded against DATA.md:131 without checking it; the owner: cards about the flight-board must match the first-level principles; principles 1
@@ -267,7 +275,8 @@ export async function updateCard(db, now, who, fields, opts = {}) {
     }
   }
   // #C1467: a write that sets waiting_on and leaves the card held answers who it stops and until when (holdLine); a write that does not touch waiting_on, or lifts it, adds nothing.
-  const line = holdLine(fields, { waiting_on: fields.waiting_on, owner_role: "owner_role" in fields ? fields.owner_role : card.owner_role, check_at: "check_at" in fields ? fields.check_at : card.check_at, hold_end: "hold_end" in fields ? fields.hold_end : card.hold_end }, holdUntil);
+  const endRef = "hold_end" in fields ? fields.hold_end : card.hold_end;
+  const line = holdLine({ waiting_on: fields.waiting_on, owner_role: "owner_role" in fields ? fields.owner_role : card.owner_role, check_at: "check_at" in fields ? fields.check_at : card.check_at, hold_end: endRef }, { now, holdUntil, refClosed: await holdRefClosed(db, endRef) });
   return { ok: true, id, changed: keys.length + (fields.done === true ? 1 : 0), ...(line ? { hold: line } : {}) };
 }
 
