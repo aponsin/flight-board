@@ -23,20 +23,21 @@ export function parseSafe(line) {
 export const parseUnsafe = (line) => { const m = UNSAFE.exec(String(line ?? "")); return m ? { pack: m[1], pin: m[2] } : null; };
 export const safeLine = (f) => `SAFE ${SIGN_FIELDS.map((k) => `${k}=${f[k]}`).join(" ")}`;
 
-// What a pack's note says about pack `pack` at `pin`: { state: "safe", sign } | { state: "withdrawn" } | { state: "none" }. The note is blocks separated by a blank line; a block counts only when
-// it is exactly its sign line and `signed-by: Security`; the newest counting block for that pack and pin wins. A block that BEGINS "UNSAFE" and names this pack or pin withdraws whatever else it holds.
+// What a pack's note says about pack `pack` at `pin`: { state: "safe", sign } | { state: "withdrawn" } | { state: "none" }. The note is blocks separated by a blank line, read newest last.
+// A block is exactly the tool's two lines: a sign line (SAFE ... or UNSAFE pack=... pin=...) and `signed-by: Security`. Such a block for THIS pack and pin decides (a later one beats an earlier one);
+// such a block for ANOTHER pack or pin says nothing about this one (pc22 never withdraws pc2; a rebuilt pack at the same tip has two). Anything else is not a sign: an unknown word, another spelling,
+// lower case, extra spaces, a reason, free text, a missing or other signer, a wrong field, a third line. It counts AGAINST the pack (withdrawn), never toward SAFE. An empty note is no note.
 export function signOf(noteText, pack, pin) {
   let out = { state: "none" };
-  for (const block of String(noteText ?? "").split(/\n\s*\n/)) {
-    // Fail safe: any block that begins UNSAFE and names this pack or this pin withdraws it, however it is spelled after that (a hand-written note must never leave a pack SAFE).
-    const first = block.trim().split("\n")[0] ?? "";
-    if (/^UNSAFE(\s|$)/.test(first) && first.split(/\s+/).some((t) => t === `pack=${pack}` || t === `pin=${pin}`)) { out = { state: "withdrawn" }; continue; }
-    const lines = block.trim().split("\n").map((l) => l.replace(/\s+$/, ""));
-    if (lines.length !== 2 || lines[1] !== "signed-by: Security") continue;
-    const s = parseSafe(lines[0]);
-    if (s && s.pack === pack && s.pin === pin) { out = { state: "safe", sign: s }; continue; }
-    const u = parseUnsafe(lines[0]);
-    if (u && u.pack === pack && u.pin === pin) out = { state: "withdrawn" };
+  for (const block of String(noteText ?? "").split(/\r?\n[ \t\r]*\r?\n/)) {
+    if (block.trim() === "") continue;
+    const lines = block.replace(/^[\r\n]+|[\r\n]+$/g, "").split("\n");
+    const tool = lines.length === 2 && lines[1] === "signed-by: Security" ? lines[0] : null;
+    const s = tool === null ? null : parseSafe(tool);
+    const u = tool === null || s ? null : parseUnsafe(tool);
+    if (s) { if (s.pack === pack && s.pin === pin) out = { state: "safe", sign: s }; continue; }
+    if (u) { if (u.pack === pack && u.pin === pin) out = { state: "withdrawn" }; continue; }
+    out = { state: "withdrawn" };
   }
   return out;
 }
@@ -44,7 +45,7 @@ export function signOf(noteText, pack, pin) {
 // ---- the offer: what the collector sends the Worker ----
 const FOLDER = /^~\/[A-Za-z0-9._][A-Za-z0-9._/-]{0,78}$/;
 const NUMS = (a) => Array.isArray(a) && a.length >= 1 && a.length <= 40 && a.every((n) => Number.isInteger(n) && n >= 1 && n <= 9999999) && new Set(a).size === a.length;
-const OFFER_KEYS = ["kind", "folder", "installed", "cards", "kept", ...SIGN_FIELDS];
+const OFFER_KEYS = ["kind", "folder", "installed", "cards", "kept", "restart", ...SIGN_FIELDS];
 // kept: the numbers of the packs whose deploy step ran here (their .done marker): the ask of such a pack is never called off by a later pack, because a step it carried (hooks, landing, probes) may not have run yet.
 const KEPT = (a, n) => Array.isArray(a) && a.length <= 20 && a.every((k) => Number.isInteger(k) && k >= 0 && k < n) && new Set(a).size === a.length;
 const WITHDRAW_KEYS = ["kind", "pack", "pin", "why"];
@@ -74,6 +75,7 @@ export function packOfferRefusal(o, { on }) {
   if (o.installed !== o.from) return refuse("pack-offer-not-from-installed", "the pack must be built from the pin that is installed now (from), so nothing an earlier pack carried is skipped");
   if (o.pin === o.from) return refuse("pack-offer-shape", "pin and from are the same commit: nothing to install");
   if (!NUMS(o.cards)) return refuse("pack-offer-shape", "cards is 1 to 40 different #C numbers");
+  if (typeof o.restart !== "boolean") return refuse("pack-offer-shape", "restart is true or false");
   if (!KEPT(o.kept, packNumber(o.pack))) return refuse("pack-offer-shape", "kept is up to 20 different pack numbers below this pack's");
   return null;
 }
@@ -85,7 +87,8 @@ export function installCommands(o) {
   const f = o.folder, n = o.pack;
   const out = [step(f, "board-deploy.mjs", o.run, `node ${f}/board-deploy.mjs ${n} ${o.deploy} ${o.tree}`)];
   // The steps the one command leaves by hand, in the order the steps file gives them (hooks, then the landing job, then the probe jobs), each only with its own signed hash.
-  if (o.hooks !== "none") out.push(step(f, `board-store-hooks-${n}.mjs`, o.hooks, `node ${f}/board-store-hooks-${n}.mjs`), "echo 'Now quit the app and open it again: hooks load when a session starts.'");
+  // The hooks step prints its own restart words; they are true only when a hook file changed (restart), otherwise the line after it says so.
+  if (o.hooks !== "none") out.push(step(f, `board-store-hooks-${n}.mjs`, o.hooks, `node ${f}/board-store-hooks-${n}.mjs`), o.restart ? "echo 'Now quit the app and open it again: hooks load when a session starts.'" : "echo 'No restart needed: this pack changes no file a session has loaded. Ignore the last words of the hooks line above if they tell you to restart.'");
   if (o.land !== "none") out.push(step(f, `board-store-land-${n}.mjs`, o.land, `node ${f}/board-store-land-${n}.mjs`));
   if (o.probes !== "none") out.push(step(f, `board-store-probes-${n}.mjs`, o.probes, `node ${f}/board-store-probes-${n}.mjs`));
   return out;

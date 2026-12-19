@@ -11,7 +11,7 @@
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
-import { join } from "node:path";
+import { join, posix } from "node:path";
 import { signOf, packNumber, packOfferRefusal } from "../worker/pack-offer.mjs";
 import { gatherFacts, roleUnsigned } from "../scripts/self-deploy-gate.mjs";
 import { waitingPair } from "./pair-wait.mjs";
@@ -19,6 +19,31 @@ import { waitingPair } from "./pair-wait.mjs";
 export const PACK_NOTES = "flight-board/pack", SECURITY_NOTES = "flight-board/security"; // where the collector's notes fetch keeps refs/notes/pack and refs/notes/security
 const FULL = /^[0-9a-f]{40}$/;
 const sha256 = (buf) => createHash("sha256").update(buf).digest("hex");
+
+// The hook files a running session has loaded: the Stop hook and the first-push hook. A session keeps what it loaded, so a pack that changes one of them (or a file one of them imports, at any depth)
+// is only seen after the app is restarted; a pack that changes anything else (the page, the Worker, the collector's other files) needs no restart.
+export const HOOK_ENTRIES = ["gate/stop.mjs", "gate/first-push.mjs"];
+const IMPORT = /(?:\bfrom\s*|\bimport\s*\(?\s*)["'](\.{1,2}\/[^"']+)["']/g;
+export function hookFilesAt(git, rev) {
+  const seen = new Set(), todo = [...HOOK_ENTRIES];
+  while (todo.length) {
+    const f = todo.pop();
+    if (seen.has(f)) continue;
+    seen.add(f);
+    const text = git(["show", `${rev}:${f}`]);
+    if (text === null) continue; // not there at this revision (a new or removed file shows in the diff itself)
+    for (const m of text.matchAll(IMPORT)) todo.push(posix.normalize(posix.join(posix.dirname(f), m[1])));
+  }
+  return seen;
+}
+// Does installing the pack from..pin need the app restarted? true when a hook file (as of either end) changed, and also when git cannot say: asking for a restart that is not needed is harmless, a missing one is not.
+export function restartNeeded(git, from, pin) {
+  const diff = git(["diff", "--name-only", `${from}..${pin}`]);
+  if (diff === null) return true;
+  const changed = new Set(diff.split("\n").filter(Boolean));
+  for (const f of [...hookFilesAt(git, from), ...hookFilesAt(git, pin)]) if (changed.has(f)) return true;
+  return false;
+}
 
 // The text of the pack note on `pin`: "" when it has none, null when git itself failed (a failure to read is never a withdrawal and never a sign: nothing is offered and no ask is called off on it).
 // `git notes show` fails the same way for "no note" and for a broken repository, so the notes of the ref are listed first (that exits 0 with no lines when there are none).
@@ -136,7 +161,7 @@ function newestPlan({ folder, folderShown, git }) {
   const subjects = (git(["log", "--format=%s", `${sign.from}..${pin}`]) ?? "").split("\n").filter(Boolean);
   const cards = cardNumbers(subjects);
   if (!cards.length) return none("the commits name no #C number (nothing to install by a card)");
-  const offer = { kind: "offer", folder: folderShown, installed, cards, kept: ranPacks(folder).filter((k) => k < waiting.n), pack, pin, from: sign.from, deploy: sign.deploy, tree: sign.tree, run: sign.run, steps: sign.steps, hooks: sign.hooks, land: sign.land, probes: sign.probes };
+  const offer = { kind: "offer", folder: folderShown, installed, cards, kept: ranPacks(folder).filter((k) => k < waiting.n), pack, pin, from: sign.from, deploy: sign.deploy, tree: sign.tree, run: sign.run, steps: sign.steps, hooks: sign.hooks, land: sign.land, probes: sign.probes, restart: restartNeeded(git, sign.from, pin) };
   const bad = packOfferRefusal(offer, { on: true });
   return bad ? none(`the offer would be refused: ${bad.rule}`) : { act: "offer", offer };
 }

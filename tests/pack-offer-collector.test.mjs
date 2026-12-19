@@ -7,7 +7,7 @@ import { mkdtempSync, writeFileSync, rmSync, existsSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { packOfferPlan, packOfferJob, cardNumbers, installedPin, packHashes, packUnsigned, rangeSecure } from "../collector/pack-offer.mjs";
+import { restartNeeded, packOfferPlan, packOfferJob, cardNumbers, installedPin, packHashes, packUnsigned, rangeSecure } from "../collector/pack-offer.mjs";
 import { packBuildJob } from "../collector/pack-build.mjs";
 import { safeLine } from "../worker/pack-offer.mjs";
 import { probeFetch } from "../scripts/probe-fetch.mjs";
@@ -42,7 +42,7 @@ test("everything holds: the plan is one offer with only numbers, hashes and the 
     assert.deepEqual(p.offer.cards, [1472]);
     assert.equal(p.offer.pack, "pc2");
     assert.equal(p.offer.installed, w.from);
-    assert.deepEqual(Object.keys(p.offer).sort(), ["cards", "deploy", "folder", "from", "hooks", "installed", "kept", "kind", "land", "pack", "pin", "probes", "run", "steps", "tree"]);
+    assert.deepEqual(Object.keys(p.offer).sort(), ["cards", "deploy", "folder", "from", "hooks", "installed", "kept", "kind", "land", "pack", "pin", "probes", "restart", "run", "steps", "tree"]);
     assert.equal(installedPin(w.folder), w.from);
     assert.equal(packHashes(w.folder, "pc2").hooks, "none");
   } finally { rmSync(w.root, { recursive: true, force: true }); }
@@ -220,8 +220,8 @@ test("UNSAFE withdraws however it is spelled: a malformed or hand-written line s
     }
     w.g("notes", "--ref=flight-board/pack", "add", "-f", "-m", `${safe}\n\nUNSAFE pack=pc2 pin=${w.pin} why=bad\n\n${safe}`, w.pin);
     assert.equal(w.plan().act, "offer", "a later SAFE block restores it");
-    w.g("notes", "--ref=flight-board/pack", "add", "-f", "-m", `${safe}\n\nUNSAFE pack=pc9 pin=${"9".repeat(40)}`, w.pin);
-    assert.equal(w.plan().act, "offer", "an UNSAFE for another pack and pin changes nothing");
+    w.g("notes", "--ref=flight-board/pack", "add", "-f", "-m", `${safe}\n\nUNSAFE pack=pc9 pin=${"9".repeat(40)}\nsigned-by: Security`, w.pin);
+    assert.equal(w.plan().act, "offer", "an UNSAFE in the tool's form for another pack and pin changes nothing");
   } finally { rmSync(w.root, { recursive: true, force: true }); }
 });
 
@@ -308,5 +308,57 @@ test("an older pack whose note git cannot read is not called off, though a newer
     const git = (a) => (a[0] === "notes" && a.includes("show") && a.includes(w.pin) ? null : w.git(a));
     const p = packOfferPlan({ folder: w.folder, folderShown: "~", git });
     assert.equal(p.withdraw, undefined, JSON.stringify(p));
+  } finally { rmSync(w.root, { recursive: true, force: true }); }
+});
+
+test("the restart line: asked for only when the pack changes gate/stop.mjs, gate/first-push.mjs or a file they import, at any depth; a page-only pack says none is needed; a git that cannot say asks for it (#C1476)", () => {
+  const w = world();
+  try {
+    const put = (f, text) => { execFileSync("mkdir", ["-p", join(w.repo, f.split("/").slice(0, -1).join("/") || ".")]); writeFileSync(join(w.repo, f), text); };
+    put("gate/stop.mjs", 'import { a } from "../scripts/config.mjs";\nimport { b } from "./session.mjs";\n');
+    put("gate/first-push.mjs", 'import { c } from "./wake.mjs";\n');
+    put("gate/session.mjs", 'import { d } from "../collector/text.mjs";\nexport const b = 1;\n');
+    put("gate/wake.mjs", "export const c = 1;\n");
+    put("scripts/config.mjs", "export const a = 1;\n");
+    put("collector/text.mjs", "export const d = 1;\n");
+    put("worker/page.mjs", "page 1\n");
+    put("scripts/other.mjs", "other 1\n");
+    w.g("add", "-A");
+    w.g("commit", "-q", "-m", "#C2 the hook files");
+    const base = w.g("rev-parse", "HEAD");
+    const change = (f) => { writeFileSync(join(w.repo, f), `${f} changed ${Math.random()}\n`); w.g("add", "-A"); w.g("commit", "-q", "-m", `#C3 ${f}`); return w.g("rev-parse", "HEAD"); };
+    for (const f of ["gate/stop.mjs", "gate/first-push.mjs", "gate/session.mjs", "gate/wake.mjs", "scripts/config.mjs", "collector/text.mjs"]) {
+      assert.equal(restartNeeded(w.git, base, change(f)), true, `${f}: a hook file or one it imports changed`);
+    }
+    const page = change("worker/page.mjs");
+    assert.equal(restartNeeded(w.git, w.g("rev-parse", `${page}~1`) === page ? base : w.g("rev-parse", `${page}`), page), false, "no change at all");
+    const b2 = w.g("rev-parse", "HEAD");
+    const p2 = change("worker/page.mjs");
+    assert.equal(restartNeeded(w.git, b2, p2), false, "the page alone");
+    const o2 = change("scripts/other.mjs");
+    assert.equal(restartNeeded(w.git, p2, o2), false, "a script no hook imports");
+    assert.equal(restartNeeded(() => null, p2, o2), true, "a git that cannot say");
+    assert.equal(restartNeeded((a) => (a[0] === "diff" ? null : w.git(a)), p2, o2), true, "a diff that failed");
+    // a file the hook imported until this pack dropped the import: it is changed, and only the old end's closure reaches it
+    put("gate/stop.mjs", 'import { a } from "../scripts/config.mjs";\nimport { b } from "./session.mjs";\n');
+    put("gate/session.mjs", 'export const b = 1;\n');
+    w.g("add", "-A");
+    w.g("commit", "-q", "-m", "#C6 stop imports session");
+    const withImport = w.g("rev-parse", "HEAD");
+    put("gate/stop.mjs", 'import { a } from "../scripts/config.mjs";\n');
+    put("gate/session.mjs", 'export const b = 2;\n');
+    w.g("add", "-A");
+    w.g("commit", "-q", "-m", "#C7 import dropped");
+    assert.equal(restartNeeded(w.git, withImport, w.g("rev-parse", "HEAD")), true);
+    assert.equal(restartNeeded(w.git, w.g("rev-parse", "HEAD"), w.g("rev-parse", "HEAD")), false, "nothing changed");
+    // a hook file that this pack removes or adds is a change too
+    put("gate/first-push.mjs", 'import { c } from "./wake.mjs";\n');
+    put("gate/wake.mjs", "export const c = 1;\n");
+    w.g("add", "-A");
+    w.g("commit", "-q", "-m", "#C5 restored");
+    const before = w.g("rev-parse", "HEAD");
+    execFileSync("git", ["-C", w.repo, "rm", "-q", "gate/wake.mjs"]);
+    w.g("commit", "-q", "-m", "#C4 removed");
+    assert.equal(restartNeeded(w.git, before, w.g("rev-parse", "HEAD")), true, "an imported file removed");
   } finally { rmSync(w.root, { recursive: true, force: true }); }
 });
