@@ -127,6 +127,7 @@ export const FIXED = {
   "gate/wake.mjs:MAX_RUN_MS": "the 30 minute cap of the wake tool",
   "collector/store-dispatch.mjs:USAGE_FRESH_MS": "26 hours: a usage reading's day",
   "collector/store-dispatch.mjs:FOREIGN_WRITER_MS": "legacy guard",
+  "collector/pack-build.mjs:RETRY_MS": "how long a failed pack build waits before the next try (15 minutes): a pause between two tries of one build, not a limit on anything he waits for (#C1474)",
 };
 
 // #C1151: a FIXED entry is keyed by file AND name ("scripts/pickup-watch.mjs:FRESH"), so a bare constant of the same name in another file is not exempt. scanAll lists every bare
