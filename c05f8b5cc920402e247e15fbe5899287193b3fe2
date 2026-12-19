@@ -1,0 +1,1 @@
+LOOK-OK #C1471 c05f8b5c: row order and sizes match 06b6b8f7 (Chromium and WebKit, light and dark, 1280 and 390). Real presses on all 14 saving buttons drawn in Needs you: taken on a still board and after a redraw that moves nothing, ignored right after a move, taken again after 0.7 s. No added line or dimming wanted for an ignored press. Not pressed: the queue and group arrows.
