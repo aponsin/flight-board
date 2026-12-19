@@ -983,14 +983,12 @@ function youItems(now,q){const s=threadSets(now,q),
 // back): the questions (decisions, answers, sessions) come first, in the order asked; the clicks and installs (kind action) follow
 // under a "Your queue" line, numbered in the order he should do them (oldest first, as asked). qn is the number on the ask's label.
 const isClick=w=>w&&w.kind==="action";
-function queueHtml(asks,item,movedUp=0){const qs=asks.filter(w=>!isClick(w)),all=asks.filter(isClick);
+function queueHtml(asks,item){const qs=asks.filter(w=>!isClick(w)),all=asks.filter(isClick);
   // #C1409 (Checker 2's F1): a called-off click is owed by no one, so it is neither counted nor numbered in his queue; it is listed after it, as it is.
   const acts=all.filter(w=>!w.outdated),off=all.filter(w=>w.outdated);
   // A queue of one is just "1 to do" with no number (Designer); from two, the order is the point.
   const many=acts.length>1;
-  // #C1471: a click that went to the top with a new reply is still in his queue, so the line counts it (it is listed above, with no number).
-  const total=acts.length+movedUp;
-  return qs.map(w=>item(w)).join("")+(acts.length||movedUp?`<div class="queue-h" id="queue-h">Your queue · ${total} to do${total>1?", in this order":""}</div>`+acts.map((w,i)=>item(w,many?i+1:null)).join(""):"")+off.map(w=>item(w)).join("")}
+  return qs.map(w=>item(w)).join("")+(acts.length?`<div class="queue-h" id="queue-h">Your queue · ${acts.length} to do${many?", in this order":""}</div>`+acts.map((w,i)=>item(w,many?i+1:null)).join(""):"")+off.map(w=>item(w)).join("")}
 // #C1409: a called-off (outdated) ask stays listed until the owner closes it, but is no longer owed by him: no count, no red pill.
 const owedAsks=l=>l.filter(w=>!w.outdated);
 function youCount(now,q){const y=youItems(now,q);return owedAsks(y.asks).length+y.answered.length}
@@ -1010,8 +1008,9 @@ function renderWaiting(){
   const fresh=freshFirst(asks,ans);
   const top=fresh.map(f=>f.ask?item(f.ask):threadRow(f.id,t)).join(""),topAsks=new Set(fresh.filter(f=>f.ask).map(f=>f.ask.id)),topThreads=new Set(fresh.filter(f=>!f.ask).map(f=>f.id));
   const restAsks=asks.filter(w=>!topAsks.has(w.id)),answeredRows=ans.filter(id=>!topThreads.has(id)).map(id=>threadRow(id,t)).join("");
-  patchHtml(el,top+queueHtml(restAsks,item,asks.filter(w=>topAsks.has(w.id)&&isClick(w)&&!w.outdated).length)+answeredRows);
+  patchHtml(el,top+queueHtml(restAsks,item)+answeredRows);
   restoreFolds(el,open);if(window.scrollY!==y)window.scrollTo(0,y);
+  el.querySelectorAll("details[data-id]").forEach(d=>{if(d.open){const k=foldKey(d);drawnTo.set(k,threadOf(k).reduce((a,m)=>Math.max(a,num(m&&m.at)||0),0))}});
   // #C1229: a node the redraw kept already has its listeners; only a new one gets them (else each redraw would add another to every kept row).
   el.querySelectorAll("[data-act]").forEach(b=>{if(b._wired)return;b._wired=true;b.addEventListener("click",onReply)});
   el.querySelectorAll("details.w-item").forEach(d=>{if(d._wired)return;d._wired=true;d.addEventListener("toggle",()=>{if(d.open)closedAnswers.delete(d.dataset.id);else closedAnswers.add(d.dataset.id)})});
@@ -2036,11 +2035,9 @@ function threadsHtml(now){const q=qOf("lead"),r=threadRows(now,q),asks=leadAsks(
 // that moves from one list to another stays as the owner left it (#C241: it folded shut while the owner read it).
 const folds=new Map();
 const foldKey=d=>String(d.dataset.id||"").replace(/^i?th-/,"");
-document.addEventListener("toggle",e=>{const d=e.target;if(d&&d.tagName==="DETAILS"&&d.dataset&&d.dataset.id){const k=foldKey(d),clickedAt=summaryClicked.get(d)||0,byHand=Date.now()-clickedAt<1000;summaryClicked.delete(d);folds.set(k,d.open);
-  // a card's thread marks itself read when folded, as before; #C1471: so does any other row of his queue that he folds by hand (a click or a key on its summary) with a new reply in it, never a fold the page made itself
-  if(!d.open&&(d.classList&&d.classList.contains("i-thread")||byHand&&newReplies(k).length))threadRead(k)}},true);
-const summaryClicked=new WeakMap();
-document.addEventListener("click",e=>{const s=e.target&&e.target.closest?e.target.closest("details[data-id] > summary"):null;if(s&&s.parentNode)summaryClicked.set(s.parentNode,Date.now())},true);
+document.addEventListener("toggle",e=>{const d=e.target;if(d&&d.tagName==="DETAILS"&&d.dataset&&d.dataset.id){const k=foldKey(d);folds.set(k,d.open);
+  // a card's thread marks itself read when folded, as before; #C1471: so does any other row of his queue that he folds with a new reply in it, read up to what was drawn in it (drawnTo), so a row the page shuts itself, or an answer that was never on screen, is not read as seen
+  if(!d.open&&(d.classList&&d.classList.contains("i-thread")||newReplies(k).length))threadRead(k,!(d.classList&&d.classList.contains("i-thread")))}},true);
 // #C1266 (the owner: he writes in a card's thread, moves on, and misses the reply): the replies a card's thread holds that he has not read are "new": a pill on the card's
 // title line, and a soft background and a "new" tag on each of them. They stop being new when he collapses the thread (a toggle to closed). Which replies he has read is
 // kept in this browser only (localStorage, per device: the phone and the laptop each keep their own), as one time per thread; a thread never read here starts from the time
@@ -2053,24 +2050,27 @@ function seenLoad(){if(seenStore)return seenStore;let v=null;try{v=JSON.parse(lo
   if(!v||typeof v!=="object"||num(v.base)==null||!v.t||typeof v.t!=="object"||Array.isArray(v.t)){v={base:Date.now(),t:{}};seenStore=v;seenSave()}
   seenStore=v;return v}
 function seenAt(id){const s=seenLoad(),t=num(s.t[id]);return Math.max(s.base,t==null?0:t)}
-function markThreadSeen(id,now=Date.now()){const s=seenLoad();s.t[id]=Math.max(now,threadOf(id).reduce((a,m)=>Math.max(a,num(m&&m.at)||0),0));
+function markThreadSeen(id,now=Date.now(),upTo=null){const s=seenLoad();s.t[id]=upTo!=null?Math.max(num(s.t[id])||0,upTo):Math.max(now,threadOf(id).reduce((a,m)=>Math.max(a,num(m&&m.at)||0),0));
   // #C1271 (Checker 2's LOW on #C1266): a thread dropped past SEEN_MAX falls back to `base`, so `base` rises to the newest time dropped: what was read stays read.
   const ks=Object.keys(s.t);if(ks.length>SEEN_MAX)ks.sort((a,b)=>s.t[a]-s.t[b]).slice(0,ks.length-SEEN_MAX).forEach(k=>{s.base=Math.max(s.base,s.t[k]);delete s.t[k]});seenSave()}
 // #C1287 (the owner, #T2129, mockup A): only what is for him counts as a new reply: a message from Manager, or a decision (kind "decision") from anyone but him. Other agents' messages in a thread do not.
 const countsNew=m=>!!m&&m.from!==OWNER&&(m.from===LEAD_ROLE||m.kind==="decision"); // Checker 2's F1 on e6de6cc9: the board's lead role (config gate.managerRole), not the word "Manager"; read at call time, as teamOnly does
 function newReplies(id){const at=seenAt(id);return threadOf(id).filter(m=>countsNew(m)&&num(m.at)!=null&&m.at>at)}
 function newPill(n){return n?`<span class="newpill" title="${n} ${n>1?"replies":"reply"} you have not read yet">${n} new ${n>1?"replies":"reply"}</span>`:""}
-function threadRead(id){markThreadSeen(id);if(typeof setTimeout==="function")setTimeout(()=>{try{renderBoard();renderNow()}catch(e){}},0)}
+function threadRead(id,drawn=false){markThreadSeen(id,Date.now(),drawn?(drawnTo.get(id)||0):null);if(typeof setTimeout==="function")setTimeout(()=>{try{renderBoard();renderNow()}catch(e){}},0)}
 try{seenLoad()}catch(e){}
 // #C1233 (the owner: after he clicks an answer button he cannot tell whether it went): the thread folds to its title bar at once, turns gray and shows small pulsing dots under its id until Manager has taken the message
 // (the watch's "delivered" time reaches it) or the thread has a newer word from Manager; after SENDING_MAX it stops anyway, so the page never says "sending" for good. It stays usable: a click opens it (the fold is
 // the one the owner last left, `folds`), and a follow-up sends as any message does. The state is a class and a dots element put on the row after each draw (applySending), so a row drawn again gets it back.
 const sending=new Map(),SENDING_MAX=10*60e3;
+// The newest word of each open thread as it was last drawn on Needs you: what he could have read (#C1471).
+const drawnTo=new Map(),sentRead=new Map();
 function markSending(id,now=Date.now()){if(!id)return;sending.set(id,now);folds.set(id,false);
-  // #C1471: replying, Ack and Close read the thread (its new replies stop being new), so it leaves the top of his queue.
-  if(!String(id).startsWith("b:")&&threadOf(id).length)markThreadSeen(id,now);  document.querySelectorAll("details[data-id]").forEach(d=>{if(foldKey(d)===id&&d.open)d.open=false});applySending(now)}
+  // what was on screen when he sent: read once the send has gone (applySending); a later word, the answer that ends the sending among them, is not covered
+  if(!String(id).startsWith("b:")&&drawnTo.has(id))sentRead.set(id,drawnTo.get(id));
+  document.querySelectorAll("details[data-id]").forEach(d=>{if(foldKey(d)===id&&d.open)d.open=false});applySending(now)}
 // A write that failed (Checker 2's F2): the thread opens again, so its "Not saved" line and the text put back in its box are in sight, and it is not mistaken for sent.
-function clearSending(id,reopen=false){sending.delete(id);
+function clearSending(id,reopen=false){sending.delete(id);sentRead.delete(id);
   if(reopen){folds.set(id,true);document.querySelectorAll("details[data-id]").forEach(d=>{if(foldKey(d)===id&&!d.open)d.open=true})}
   applySending()}
 // #C1241 (the owner: the same everywhere his click goes to Manager): the one sending state serves asks (a reply, Done, help, an option, Ack: the ask's id is the key, as a thread's is), threads, a new thread, and the
@@ -2086,7 +2086,8 @@ function sendDots(){const h=document.createElement("span");h.className="sdots";c
 function sendingTaken(id,at,now){if(String(id).startsWith("b:approve:"))return now-at>SENDING_MAX;const seen=liveOn(now)?wakeSeen():null,tid=String(id).startsWith("b:")?btnThread(id):id;
   return now-at>SENDING_MAX||seen!=null&&seen>=at||!!tid&&threadOf(tid).some(m=>m&&m.from!==OWNER&&isT(m.at)&&m.at>at)}
 function applySending(now=Date.now()){if(typeof document.querySelectorAll!=="function")return;
-  for(const [id,at] of [...sending])if(sendingTaken(id,at,now))sending.delete(id);
+  // #C1471 (Checker 2's F1-F3 on 3c2214dc): a reply, Ack or Close that has gone reads the thread up to the newest word that was drawn in it (never to "now": an answer that landed while he typed, and was never on screen, stays new; a device clock that runs fast changes nothing; a write that failed reads nothing).
+  for(const [id,at] of [...sending])if(sendingTaken(id,at,now)){sending.delete(id);if(sentRead.has(id)){markThreadSeen(id,now,sentRead.get(id));sentRead.delete(id)}}
   document.querySelectorAll("details[data-id]").forEach(d=>{const on=sending.has(foldKey(d));
     if(d.classList.contains("sending")!==on)d.classList.toggle("sending",on);
     const dots=d.querySelector(":scope>summary .sdots");
@@ -3771,7 +3772,7 @@ const inView=r=>{const b=r.getBoundingClientRect();return b.bottom>0&&b.top<(win
 function anchorRow(){const act=document.activeElement&&document.activeElement.closest&&document.activeElement.closest("details[data-id]");
   if(act)return act;if(lastRow&&lastRow.isConnected&&inView(lastRow))return lastRow;
   return [...document.querySelectorAll("details[data-id]")].find(d=>d.offsetParent!==null&&inView(d))||null}
-function anchored(draw){const row=anchorRow(),back=histSave();
+function anchored(draw){const inBox=!!(document.activeElement&&document.activeElement.closest&&document.activeElement.closest("details[data-id]")),row=(window.scrollY||0)<=1&&!inBox?null:anchorRow(),back=histSave();
   const key=row?foldKey(row):null,top=row?row.getBoundingClientRect().top:0;
   draw();back();
   if(key==null)return;

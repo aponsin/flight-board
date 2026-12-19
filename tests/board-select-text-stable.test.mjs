@@ -93,7 +93,7 @@ async function page() {
   const fresh = (id) => ({ id, innerHTML: "", textContent: "", value: "", hidden: false, classList: { add() {}, remove() {}, toggle() {} }, addEventListener() {}, querySelectorAll: () => [], querySelector: () => null, dataset: {}, setAttribute() {}, getBoundingClientRect: () => ({ left: 0, top: 0, width: 0 }) });
   const document = { getElementById: (id) => (els[id] ||= fresh(id)), querySelectorAll: (s) => (s === "details[data-id]" ? rows : []), querySelector: () => null, addEventListener(type, fn) { (listeners[type] ||= []).push(fn); }, activeElement: null, createRange: () => ({}) };
   const db = { collection: (name) => ({ onSnapshot: (cb) => { subs[name] = cb; return () => {}; } }), doc: () => ({ set: async () => {}, update: async () => {} }) };
-  const rows = [], scrolls = [], window = { innerHeight: 800, claude: { use: async (n) => (n === "db" ? db : null) }, scrollBy(x, y) { scrolls.push(y); } }; let onRender = null;
+  const rows = [], scrolls = [], window = { innerHeight: 800, scrollY: 600, claude: { use: async (n) => (n === "db" ? db : null) }, scrollBy(x, y) { scrolls.push(y); } }; let onRender = null;
   const ctx = { document, window, console, setInterval() {}, setTimeout: (fn, ms = 0) => { const id = ++seq; timers.push({ id, at: now + ms, fn }); return id; }, clearTimeout: (id) => { const k = timers.findIndex((t) => t.id === id); if (k >= 0) timers.splice(k, 1); }, queueMicrotask() {}, navigator: {}, getSelection: () => selection, Date: FakeDate, Math, JSON, Number, String, Array, Object, Set, Map, isFinite, URLSearchParams, WeakMap, File, localStorage: { getItem: () => null, setItem() {} } };
   vm.createContext(ctx); vm.runInContext(script, ctx);
   for (let k = 0; k < 10; k++) await null;

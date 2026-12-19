@@ -17,7 +17,8 @@ const threads = [{ id: "t-100", num: 2341, title: "first thread" }, { id: "t-200
 const base = [
   ...threads.map((t, i) => ({ id: `o${i}`, thread: t.id, from: "Owner", text: `my question ${t.title}`, at: ago(60) })),
 ];
-const ask = { id: "t900", kind: "action", since: ago(5), text: "An ask of his own", from: "Manager", steps: ["Open the board"] };
+const ask = { id: "t900", kind: "action", since: ago(5), text: "An ask of his own", from: "Manager", steps: Array.from({ length: 30 }, (_, i) => `Step ${i + 1}: open the board`) };
+const ask2 = { id: "t901", kind: "action", since: ago(4), text: "A second click", from: "Manager", steps: ["Look at the page"] };
 const seed = { threads, messages: base, waiting: [ask] };
 
 // What the owner sees at the top of Needs you: each row's data-id in the order drawn, and each one's fold.
@@ -46,6 +47,8 @@ describe("a new answer in a thread of his", { skip: SKIP, timeout: 180000 }, () 
       assert.equal(await isOpen(page, "th-t-100"), true, "the answer opens the thread he had folded");
       const o1 = await order(page);
       assert.equal(o1[0], "th-t-100", "and it is first");
+      assert.equal(await page.eval(`window.scrollY`), 0, "the page stays at the top (Designer's F1)");
+      assert.ok(await page.eval(`(()=>{const r=document.querySelector('#waiting details[data-id="th-t-100"]').getBoundingClientRect();return r.top>=0&&r.top<window.innerHeight})()`), "and the new answer is in sight");
       assert.ok(o1.indexOf("th-t-100") < o1.indexOf("t900"), "above his ask");
 
       // 2. he folds it: it stays folded through redraws, and it leaves the top.
@@ -70,22 +73,87 @@ describe("a new answer in a thread of his", { skip: SKIP, timeout: 180000 }, () 
       assert.deepEqual((await order(page)).slice(0, 3), ["th-t-300", "th-t-200", "th-t-100"], "the newest answer first");
       assert.ok((await order(page)).indexOf("th-t-100") < (await askAt(page)), "all above his ask");
       for (const id of ["th-t-100", "th-t-200", "th-t-300"]) assert.equal(await isOpen(page, id), true, `${id} is open`);
+      assert.equal(await page.eval(`window.scrollY`), 0, "still at the top with two new answers");
+      assert.ok(await page.eval(`document.querySelector('#waiting details[data-id="th-t-300"]').getBoundingClientRect().top>=0`), "the newest answer is not above the screen");
 
-      // 5. he replies in one (the send reads it): it leaves the top; the others stay.
+      // 5. he replies in one (the send folds it, his own word is then the newest): it leaves the top; the others stay.
       await page.eval(`markSending("t-300")`);
-      await new Promise((r) => setTimeout(r, 200));
+      const mine = { id: "o9", thread: "t-300", from: "Owner", text: "thanks, one more thing", at: Date.now() + 300 };
+      await feedMessages(page, [answer(1, "t-100", a1), answer(2, "t-100", a2), answer(3, "t-200", a3), answer(4, "t-300", a4), mine]);
       await page.feed("waiting", [{ ...ask, text: "An ask of his own, edited again" }]);
       await page.waitFor(`document.body.innerText.includes("edited again")`, "a redraw");
       const o5 = await order(page);
       assert.deepEqual(o5.slice(0, 2), ["th-t-200", "th-t-100"], "the two still unread stay first");
       assert.ok(o5.indexOf("th-t-300") > (await askAt(page)), "the one he replied in has left the top");
 
-      // 6. an ask of his with a new answer in its own thread follows the same rules: first, and still counted in his queue.
-      await feedMessages(page, [answer(1, "t-100", a1), answer(2, "t-100", a2), answer(3, "t-200", a3), answer(4, "t-300", a4), answer(5, "t900", Date.now() + 400)]);
+      // 6. an ask of his with a new answer in its own thread follows the same rules. His only click moved up: no "Your queue" line is left with nothing under it.
+      const all6 = [answer(1, "t-100", a1), answer(2, "t-100", a2), answer(3, "t-200", a3), answer(4, "t-300", a4), mine];
+      await feedMessages(page, [...all6, answer(5, "t900", Date.now() + 400)]);
       await page.waitFor(`(()=>{const d=document.querySelector('#waiting > details[data-id]');return d&&d.dataset.id==="t900"})()`, "the ask with an answer to go first");
       assert.equal((await order(page))[0], "t900", "an ask with a new answer in its thread goes first");
-      assert.match(await page.eval(`(document.getElementById("queue-h")||{}).innerText||""`), /1 to do/, "his queue still counts it");
+      assert.equal(await page.eval(`document.getElementById("queue-h")`), null, "his only click went up: no queue line is left with nothing under it");
+      // Two clicks, one moved up: the line counts the one under it, and says no order for one.
+      await page.feed("waiting", [ask, ask2]);
+      await page.waitFor(`document.body.innerText.includes("A second click")`, "the second click");
+      assert.equal((await order(page))[0], "t900");
+      assert.equal(await page.eval(`document.getElementById("queue-h").innerText.trim()`), "Your queue · 1 to do", "the line matches the one row under it");
+      assert.ok(await page.eval(`document.getElementById("queue-h").compareDocumentPosition(document.querySelector('#waiting details[data-id="t901"]'))&Node.DOCUMENT_POSITION_FOLLOWING`), "and that row follows it");
 
+      assert.deepEqual(page.problems, [], "the page logged no errors");
+      await page.close();
+    });
+
+
+    test(`${name} width: an answer he never saw is not read by his Send, a failed send reads nothing, and a fast clock changes nothing (Checker 2's F1-F3)`, async () => {
+      const page = await browser.open({ width, height, seed });
+      await page.waitFor(`document.querySelector('#waiting details[data-id="t900"]')`, "the first draw");
+      await page.eval(`markSending("t-100")`);
+      const a1 = Date.now();
+      await feedMessages(page, [answer(1, "t-100", a1)]);
+      await page.waitFor(`document.querySelector('#waiting details[data-id="th-t-100"]')&&document.querySelector('#waiting details[data-id="th-t-100"]').open`, "the answer drawn open");
+      await new Promise((r) => setTimeout(r, 60));
+      // He types without a pause, so the page holds its redraw; the second answer lands, and is never drawn.
+      await page.eval(`(()=>{const x=document.querySelector('#waiting details[data-id="th-t-100"] textarea');x.focus();x.value="typing";x.dispatchEvent(new Event("input",{bubbles:true}))})()`);
+      const a2 = Date.now() + 200;
+      await feedMessages(page, [answer(1, "t-100", a1), answer(2, "t-100", a2)]);
+      await page.waitFor(`threadOf("t-100").some(m=>m.text==="answer 2")`, "the second answer in the data");
+      assert.equal(await page.eval(`document.body.innerText.includes("answer 2")`), false, "it was not on screen");
+      // He presses Send (the page's own mark), and the write goes: the thread is read up to what he saw, not the answer he did not.
+      await page.eval(`markSending("t-100");applySending(Date.now()+SENDING_MAX+1)`);
+      assert.equal(await page.eval(`newReplies("t-100").length`), 1, "the answer he never saw is still new");
+      assert.equal(await page.eval(`seenAt("t-100")`), a1, "read up to the newest word drawn, not up to the send");
+
+      // A send that fails (clearSending with reopen) reads nothing.
+      const b = await browser.open({ width, height, seed });
+      await b.waitFor(`document.querySelector('#waiting details[data-id="t900"]')`, "the first draw");
+      await b.eval(`markSending("t-200")`);
+      await b.feed("messages", [...base, answer(1, "t-200", Date.now())]);
+      await b.waitFor(`document.querySelector('#waiting details[data-id="th-t-200"]')&&document.querySelector('#waiting details[data-id="th-t-200"]').open`, "the answer drawn");
+      await new Promise((r) => setTimeout(r, 60));
+      await b.eval(`markSending("t-200");clearSending("t-200", true)`);
+      assert.equal(await b.eval(`newReplies("t-200").length`), 1, "a failed send leaves the answer new");
+      await b.waitFor(`document.querySelector('#waiting details[data-id="th-t-200"]').open === true`, "the thread open again");
+      assert.equal((await order(b))[0], "th-t-200", "and on top");
+      await b.close();
+
+      // A device clock 30 s fast: the send time is far past the answer, and the answer is still a new one if it was not drawn; read only to a drawn word's own time.
+      assert.ok(await page.eval(`seenAt("t-100")`) <= a1 + 1, "the read mark never runs ahead of the words");
+      assert.deepEqual(page.problems, [], "the page logged no errors");
+      await page.close();
+    });
+
+    test(`${name} width: busy means a box with focus, or a box with a draft he has left; only Needs you opens fresh answers (Checker 2's INFOs)`, async () => {
+      const page = await browser.open({ width, height, seed });
+      await page.waitFor(`document.querySelector('#waiting details[data-id="t900"]')`, "the first draw");
+      await page.eval(`markSending("t-100")`);
+      await feedMessages(page, [answer(1, "t-100", Date.now() + 50)]);
+      await page.waitFor(`document.querySelector('#waiting details[data-id="th-t-100"]')`, "the answer drawn");
+      const box = `document.querySelector('#waiting details[data-id="th-t-100"] textarea')`;
+      assert.equal(await page.eval(`busyNow()`), false, "nothing in a box: not busy");
+      assert.equal(await page.eval(`(()=>{${box}.focus();return busyNow()})()`), true, "focus in an empty box is busy");
+      assert.equal(await page.eval(`(()=>{const x=${box};x.value="a draft";x.blur();return document.activeElement===x?"focused":busyNow()})()`), true, "a draft in a box he has left is busy");
+      assert.equal(await page.eval(`(()=>{${box}.value="";return busyNow()})()`), false, "empty and unfocused: not busy");
+      assert.equal(await page.eval(`(()=>{folds.delete("t-100");freshOpened.delete("t-100");const div=document.createElement("div");div.id="elsewhere";div.appendChild(document.querySelector('#waiting details[data-id="th-t-100"]').cloneNode(true));restoreFolds(div,new Set());return folds.has("t-100")})()`), false, "restoreFolds on another list opens nothing and records nothing");
       assert.deepEqual(page.problems, [], "the page logged no errors");
       await page.close();
     });
