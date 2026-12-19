@@ -1,0 +1,2 @@
+FINDINGS F13 MEDIUM and F14 LOW, both in the #C1474 code this tip carries (see the note on 9f0f2ce26e6d). Nothing found in the #C1476 change itself. Suite 4163 pass, 0 fail, 1 skipped; mutation 21/25 on the two cards' own tests.
+signed-by: Checker 2
