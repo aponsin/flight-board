@@ -1,8 +1,9 @@
 // #C896 (prevention, 2026-11-10: #C883 v2 was signed by both reviewers, then refused at landing because its Board-Id line sat
 // in its own paragraph, which git does not read as a trailer). Run by the pre-push hook (.githooks/pre-push) after the scan:
-// for each pushed build/ branch, every commit it would land (the branch less <remote>/main) must carry a Board-Id trailer
+// for each pushed branch, every commit it would land (the branch less <remote>/main) must carry a Board-Id trailer
 // naming a card, read exactly as the landing reads it (board-release.mjs: TRAILER_LOG, parseTrailerLog, untrailered).
-// A READY can then never fail at landing on its trailer. Other refs (main, notes, tags) and deleted refs are not checked.
+// A READY can then never fail at landing on its trailer. #C1479: whatever the branch is called (the board's own branches are not build/ ones: #C1478's first, empty commit slipped through); main, tags, notes
+// refs and deleted refs are not checked, and a branch whose commits are all on main has nothing to land, so it passes.
 // Usage: node scripts/trailer-check.mjs <remote>   (the refs on stdin; exit 1 with one line per commit)
 import { realpathSync, readFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
@@ -10,7 +11,7 @@ import { fileURLToPath } from "node:url";
 import { TRAILER_LOG, parseTrailerLog, untrailered } from "./board-release.mjs";
 
 const ZERO = /^0+$/;
-// The commits the push would land per build/ branch, without a good trailer. git(args) -> stdout. [{ ref, sha }]
+// The commits the push would land per branch (any under refs/heads/ but main), without a good trailer. git(args) -> stdout. [{ ref, sha }]
 export function missingTrailers(stdin, git, remoteName) {
   const remote = remoteName && !remoteName.startsWith("-") ? remoteName : "origin";
   const main = `refs/remotes/${remote}/main`;
@@ -19,7 +20,7 @@ export function missingTrailers(stdin, git, remoteName) {
   const out = [];
   for (const line of String(stdin).split("\n")) {
     const [, local, remoteRef] = line.trim().split(/\s+/);
-    if (!local || ZERO.test(local) || !/^refs\/heads\/build\//.test(remoteRef ?? "")) continue;
+    if (!local || ZERO.test(local) || !/^refs\/heads\//.test(remoteRef ?? "") || remoteRef === "refs/heads/main") continue;
     const range = base ? [local, "--not", main] : [local, "--not", `--remotes=${remote}`];
     const log = git(["log", `--format=${TRAILER_LOG}`, ...range]);
     for (const sha of untrailered(parseTrailerLog(log))) out.push({ ref: remoteRef, sha });

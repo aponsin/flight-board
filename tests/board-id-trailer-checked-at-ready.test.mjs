@@ -55,7 +55,7 @@ test("Still allowed: a trailer in the same block as Co-Authored-By; main, other 
   g("switch", "-q", "main");
   const onMain = commit(NONE);
   assert.deepEqual(missingTrailers(line(onMain, "refs/heads/main"), git, "origin"), [], "main is the landing's, not this check's");
-  assert.deepEqual(missingTrailers(line(onMain, "refs/heads/notes-x"), git, "origin"), [], "a branch that is not build/");
+  assert.deepEqual(missingTrailers(line(onMain, "refs/notes/x"), git, "origin"), [], "a ref that is not a branch (#C1479: any branch but main is read now, whatever its name)");
   assert.deepEqual(missingTrailers(`refs/heads/build/z ${"0".repeat(40)} refs/heads/build/z ${base}\n`, git, "origin"), [], "a deleted ref");
 });
 

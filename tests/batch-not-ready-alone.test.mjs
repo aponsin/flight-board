@@ -20,6 +20,7 @@ function fakeGit(id = "card-a") {
     if (a[0] === "rev-parse" && a[1] === "--is-inside-work-tree") return "true\n";
     if (a[0] === "status") return "";
     if (a[0] === "symbolic-ref") return "build/x\n";
+    if (a[0] === "log" && a.some((x) => x.startsWith("--format=%H"))) return `${SHA}\x1f${id}\x1e`; // #C1479: the range log READY reads (TRAILER_LOG): one commit with the card's trailer
     if (a[0] === "log") return `${id}\n`;
     if (a[0] === "rev-parse") return `${SHA}\n`;
     return "";
