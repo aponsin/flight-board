@@ -1,0 +1,2 @@
+PASS #C1483 auto-push-never-slows-commit, line from 18b3a85c107d51c00a95784b6fa8d7865481b8b0: both LOWs of #C1481 fixed, checked with real commits through the real hooks (piped commit 0.2 s with a 6 s origin); suite 4227: 4226 pass, 0 fail, 1 skipped; mutation 10/10
+signed-by: Checker 2
