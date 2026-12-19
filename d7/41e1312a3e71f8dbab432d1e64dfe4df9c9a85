@@ -1,0 +1,2 @@
+PASS #C1473 browser-test-killed-run, line from 6390f242d73a38a3c988ae54fddd1092ecb79dc6: re-cut of 81bc79a1 (PASS), tree identical to my trial merge of 81bc79a1 on main; suite 4183: 4182 pass, 0 fail, 1 skipped; mutation 11/13 and killed-run probes from 81bc79a1 stand. INFO: the guard stops after its ten-minute cap
+signed-by: Checker 2
