@@ -270,6 +270,33 @@ describe("a new answer in a thread of his", { skip: SKIP, timeout: 180000 }, () 
       await page.close();
     });
 
+    test(`${name} width: a row that grows a moment after the draw (a picture loads) holds the press too, and a move below the screen leaves a visible button alone (Security INFO 1, Checker 2 V15, V17)`, async () => {
+      const ids = Array.from({ length: 24 }, (_, i) => `t${930 + i}`);
+      const asks = () => ids.map((id, i) => decideAsk(id, 20 - i));
+      const page = await browser.open({ width, height, seed: { threads, messages: base, waiting: asks() } });
+      await page.waitFor(`document.querySelector('#waiting details[data-id="t953"]')`, "the first draw");
+      await sleepMs(900);
+      await countPresses(page, "#waiting button.opt");
+      // V15: the draw moves nothing; 60 ms later an image above the options loads (the row above grows), and the press that follows is held.
+      await page.feed("waiting", asks().map((a, i) => (i === 0 ? { ...a, text: "Which way t930, edited?" } : a)));
+      await page.waitFor(`document.body.innerText.includes("t930, edited")`, "the edit drawn");
+      await sleepMs(60);
+      await page.eval(`document.querySelector('#waiting details[data-id="t930"]').style.paddingTop = "90px"`);
+      await sleepMs(220);
+      await page.eval(`document.querySelector('#waiting details[data-id="t931"] button.opt').click()`);
+      assert.equal(await page.eval(`window.__presses`), 0, "a row that grew after the draw ended holds the press");
+      await sleepMs(900);
+      await page.eval(`document.querySelector('#waiting details[data-id="t930"]').style.paddingTop = ""`);
+      await sleepMs(900);
+      // V17: the second-to-last row (below the screen) grows; the buttons on screen have not moved, and a press on one is taken at once.
+      assert.ok(await page.eval(`document.querySelector('#waiting details[data-id="t952"]').getBoundingClientRect().top > window.innerHeight`), "the edited row is below the screen");
+      await page.feed("waiting", asks().map((a) => (a.id === "t952" ? { ...a, text: "Which way t952, edited? " + "a long question ".repeat(30) } : a)));
+      await page.waitFor(`document.body.innerText.includes("t952, edited")`, "the edit below drawn");
+      await page.eval(`document.querySelector('#waiting details[data-id="t930"] button.opt').click()`);
+      assert.equal(await page.eval(`window.__presses`), 1, "a move below the screen leaves the visible button alone");
+      await page.close();
+    });
+
     test(`${name} width: Done is guarded as the options are, and a redraw that moves nothing, or his own scrolling, blocks no press (Security R1b)`, async () => {
       const page = await browser.open({ width, height, seed: { threads, messages: base, waiting: [doneAsk("t920", 7), doneAsk("t921", 6), doneAsk("t922", 5)] } });
       await page.waitFor(`document.querySelector('#waiting details[data-id="t922"]')`, "the first draw");

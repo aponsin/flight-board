@@ -333,6 +333,6 @@ test("a redraw that moves nothing does not scroll", async () => {
 });
 
 test("the ship redraw every 15 s is anchored too", () => {
-  assert.match(script, /anchored\(renderBoard\)/);
+  assert.match(script, /anchored\(\(\)=>watched\(renderBoard\)\)/);
   assert.match(script, /function renderAnchored\(\)\{anchored\(renderAll\);holdNote\(\)\}/);
 });

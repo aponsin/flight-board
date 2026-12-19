@@ -2057,7 +2057,7 @@ function markThreadSeen(id,now=Date.now(),upTo=null){const s=seenLoad();s.t[id]=
 const countsNew=m=>!!m&&m.from!==OWNER&&(m.from===LEAD_ROLE||m.kind==="decision"); // Checker 2's F1 on e6de6cc9: the board's lead role (config gate.managerRole), not the word "Manager"; read at call time, as teamOnly does
 function newReplies(id){const at=seenAt(id);return threadOf(id).filter(m=>countsNew(m)&&num(m.at)!=null&&m.at>at)}
 function newPill(n){return n?`<span class="newpill" title="${n} ${n>1?"replies":"reply"} you have not read yet">${n} new ${n>1?"replies":"reply"}</span>`:""}
-function threadRead(id,drawn=false,row=null){markThreadSeen(id,Date.now(),drawn?drawnTo(id,row):null);if(typeof setTimeout==="function")setTimeout(()=>{try{renderBoard();renderNow()}catch(e){}},0)}
+function threadRead(id,drawn=false,row=null){markThreadSeen(id,Date.now(),drawn?drawnTo(id,row):null);if(typeof setTimeout==="function")setTimeout(()=>{try{watched(()=>{renderBoard();renderNow()})}catch(e){}},0)}
 try{seenLoad()}catch(e){}
 // #C1233 (the owner: after he clicks an answer button he cannot tell whether it went): the thread folds to its title bar at once, turns gray and shows small pulsing dots under its id until Manager has taken the message
 // (the watch's "delivered" time reaches it) or the thread has a newer word from Manager; after SENDING_MAX it stops anyway, so the page never says "sending" for good. It stays usable: a click opens it (the fold is
@@ -2107,7 +2107,7 @@ function sendingTaken(id,at,now){if(String(id).startsWith("b:approve:"))return n
   return now-at>SENDING_MAX||seen!=null&&seen>=at||!!tid&&threadOf(tid).some(m=>m&&m.from!==OWNER&&isT(m.at)&&m.at>at)}
 function applySending(now=Date.now()){if(typeof document.querySelectorAll!=="function")return;
   // #C1471 (Checker 2's F1-F3 on 3c2214dc): a reply, Ack or Close that has gone reads the thread up to the newest word that was drawn in it (never to "now": an answer that landed while he typed, and was never on screen, stays new; a device clock that runs fast changes nothing; a write that failed reads nothing).
-  for(const [id,at] of [...sending])if(sendingTaken(id,at,now)){sending.delete(id);if(sentRead.has(id)){markThreadSeen(id,now,sentRead.get(id));sentRead.delete(id);if(typeof setTimeout==="function")setTimeout(()=>{try{renderBoard();renderNow()}catch(e){}},0)}}
+  for(const [id,at] of [...sending])if(sendingTaken(id,at,now)){sending.delete(id);if(sentRead.has(id)){markThreadSeen(id,now,sentRead.get(id));sentRead.delete(id);if(typeof setTimeout==="function")setTimeout(()=>{try{watched(()=>{renderBoard();renderNow()})}catch(e){}},0)}}
   document.querySelectorAll("details[data-id]").forEach(d=>{const on=sending.has(foldKey(d));
     if(d.classList.contains("sending")!==on)d.classList.toggle("sending",on);
     const dots=d.querySelector(":scope>summary .sdots");
@@ -4105,7 +4105,8 @@ const byKey=(list,key)=>{const m=new Map();for(const x of list)if(x){const k=key
 {const was=threadDoc;threadDoc=id=>pass?(passIndex(was,()=>byKey(state.threads,t=>t.id)).get(id)||[null])[0]:was(id)}
 {const memo=memoized(stepsOf,a=>a[0].id+"|"+a[0].status);stepsOf=i=>{const r=memo(i);return pass?r.slice():r}} // a card's steps, once per card and status in a pass; each caller gets its own copy, as the scan gave
 {const was=clickIn;clickIn=(id,now)=>pass?(passIndex(was,()=>byKey(state.waiting,w=>w.thread&&inThread(w)&&needsYou(w,now)?w.thread:undefined)).get(id)||[]):was(id,now)}
-function renderAll(){const before=ctlOnScreen(ctlSpots());try{renderAllDraw()}finally{ctlWatch(before)}}
+function watched(draw){const before=ctlOnScreen(ctlSpots());try{return draw()}finally{ctlWatch(before)}}
+function renderAll(){watched(renderAllDraw)}
 function renderAllDraw(){qText.clear();pass=memoOff?null:new Map();lastDrawn=Date.now();try{msgIxOf=null;state.initiatives=state.initRaw.map(i=>gates(enrich(asShown(i))));state.phaseMed=phaseMedians(state.initiatives);renderStuck();renderCtx();renderTodo();renderQueue();renderLive();renderWaiting();renderThreads();renderLater();renderTeam();renderResolved();renderTabs();renderBoard();renderFeed();renderUsage();renderNow();renderPlan();renderCrew3();renderShipLine();renderThreadsFull();renderAgentPrs();applySending();liveWas=liveOn();renderStamp()}finally{pass=null}}
 let liveWas=false;
 function tick(){$("clock").textContent=new Date().toLocaleTimeString([], {hour:"2-digit",minute:"2-digit"});
@@ -4126,7 +4127,7 @@ else{
 (()=>{let v=null;try{v=localStorage.getItem("flight-board-v3view")}catch(e){}if(v==="plan"||v==="crew")setV3View(v)})();
 (()=>{let v=null;try{v=localStorage.getItem("flight-board-view")}catch(e){}if(typeof location!=="undefined"&&location.hash==="#v3")v="v3";if(v==="v3")setView("v3")})();
 }
-setInterval(()=>{tick();if(!typingText()&&!selectionHeld()&&document.querySelector("[data-shipat]"))anchored(renderBoard)},15000);tick();renderAll();
+setInterval(()=>{tick();if(!typingText()&&!selectionHeld()&&document.querySelector("[data-shipat]"))anchored(()=>watched(renderBoard))},15000);tick();renderAll();
 
 (async()=>{
   const db=window.claude&&await window.claude.use("db");
