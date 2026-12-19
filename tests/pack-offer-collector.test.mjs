@@ -13,7 +13,7 @@ import { safeLine } from "../worker/pack-offer.mjs";
 import { probeFetch } from "../scripts/probe-fetch.mjs";
 
 const sha = (s) => createHash("sha256").update(s).digest("hex");
-function world() {
+function world({ subject = "#C1472 the new one" } = {}) {
   const root = mkdtempSync(join(tmpdir(), "pack-offer-"));
   const repo = join(root, "repo"), folder = join(root, "packs");
   const g = (...a) => execFileSync("git", ["-C", repo, ...a], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "tester.example", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "tester.example" } }).trim();
@@ -22,7 +22,7 @@ function world() {
   const commit = (msg, note = "SECURE ok") => { writeFileSync(join(repo, "f"), msg); g("add", "-A"); g("commit", "-q", "-m", msg); const s = g("rev-parse", "HEAD"); if (note) g("notes", "--ref=flight-board/security", "add", "-f", "-m", note, s); return s; };
   const base = commit("#C0 an older one");
   const from = commit("#C1 the installed one");
-  const pin = commit("#C1472 the new one");
+  const pin = commit(subject);
   g("update-ref", "refs/remotes/origin/main", pin);
   const files = { "board-deploy.mjs": "run", "board-store-deploy-pc2.mjs": `const SIGNED = "${pin}";`, "board-store-tree-pc2.mjs": "tree", "board-store-pc2-steps.md": "steps" };
   const old = { "board-store-deploy-pc1.mjs": `const SIGNED = "${from}";`, "board-store-deploy-pc1.done": from };
@@ -222,5 +222,91 @@ test("UNSAFE withdraws however it is spelled: a malformed or hand-written line s
     assert.equal(w.plan().act, "offer", "a later SAFE block restores it");
     w.g("notes", "--ref=flight-board/pack", "add", "-f", "-m", `${safe}\n\nUNSAFE pack=pc9 pin=${"9".repeat(40)}`, w.pin);
     assert.equal(w.plan().act, "offer", "an UNSAFE for another pack and pin changes nothing");
+  } finally { rmSync(w.root, { recursive: true, force: true }); }
+});
+
+// Checker 2's survivors X8 and X9, and the three checks that only said "not offered": each says why.
+test("the pin must be on main, descend from what is installed, and name a card: each says so", () => {
+  let w = world();
+  try { w.g("update-ref", "refs/remotes/origin/main", w.from); assert.match(w.plan().why, /not on origin's main/); } finally { rmSync(w.root, { recursive: true, force: true }); }
+  w = world({ subject: "no card named here" });
+  try { const p = w.plan(); assert.equal(p.act, "none"); assert.match(p.why, /name no #C number/); } finally { rmSync(w.root, { recursive: true, force: true }); }
+  w = world();
+  try {
+    // another history entirely: its commit is signed SECURE, the pack says it is built from it, and it is the installed pin, but the pin does not come from it
+    const tree = w.g("hash-object", "-t", "tree", "-w", "--stdin");
+    const orphan = w.g("commit-tree", tree, "-m", "#C9 elsewhere");
+    w.g("notes", "--ref=flight-board/security", "add", "-f", "-m", "SECURE ok", orphan);
+    writeFileSync(join(w.folder, "board-store-deploy-pc1.mjs"), `const SIGNED = "${orphan}";`);
+    writeFileSync(join(w.folder, "board-store-deploy-pc1.done"), orphan);
+    w.signIt({ ...w.sign(), from: orphan });
+    const p = w.plan();
+    assert.equal(p.act, "none");
+    assert.match(p.why, /does not descend from what is installed/);
+  } finally { rmSync(w.root, { recursive: true, force: true }); }
+});
+
+test("git failing to read the notes is neither a sign nor a withdrawal: nothing is offered, no ask is called off, Security is not woken (Security)", () => {
+  const w = world();
+  try {
+    // a pack that is withdrawn, newest or older, is called off as before; the same reads failing call nothing off
+    w.g("notes", "--ref=flight-board/pack", "add", "-f", "-m", `${safeLine(w.sign())}\nsigned-by: Security\n\nUNSAFE pack=pc2 pin=${w.pin}\nsigned-by: Security`, w.pin);
+    assert.equal(w.plan().act, "withdraw");
+    const broken = (a) => (a[0] === "notes" ? null : w.git(a));
+    const p = packOfferPlan({ folder: w.folder, folderShown: "~/Documents/Packs", git: broken });
+    assert.equal(p.act, "none", JSON.stringify(p));
+    assert.match(p.why, /git could not read the pack's note/);
+    assert.equal(p.withdraws, undefined);
+    assert.equal(packUnsigned({ folder: w.folder, repoPath: w.repo, setting: true, git: broken }), null, "Security is not woken for a note nobody could read");
+    // the note read fine but there is none: that is an unsigned pack
+    w.g("notes", "--ref=flight-board/pack", "remove", w.pin);
+    assert.deepEqual(packUnsigned({ folder: w.folder, repoPath: w.repo, setting: true, git: w.git }), { pack: "pc2" });
+    // an older pack's note that cannot be read is not a withdrawal either
+    writeFileSync(join(w.folder, "board-store-deploy-pc3.mjs"), `const SIGNED = "${w.pin}";`);
+    assert.equal(packOfferPlan({ folder: w.folder, folderShown: "~", git: broken }).withdraws, undefined);
+  } finally { rmSync(w.root, { recursive: true, force: true }); }
+});
+
+test("a pack below the one installed is not looked at again: no withdrawal is posted for it every minute (Checker 2 F12)", () => {
+  const w = world();
+  try {
+    // pc0 never ran and is older than the installed pc1; its sign is withdrawn (and its files would count as changed)
+    writeFileSync(join(w.folder, "board-store-deploy-pc0.mjs"), `const SIGNED = "${w.base}";`);
+    w.g("notes", "--ref=flight-board/pack", "add", "-f", "-m", `UNSAFE pack=pc0 pin=${w.base}\nsigned-by: Security`, w.base);
+    const p = w.plan();
+    assert.equal(p.act, "offer", "the waiting pack is still offered");
+    assert.equal(p.withdraws, undefined, "and nothing is posted for the old one");
+  } finally { rmSync(w.root, { recursive: true, force: true }); }
+});
+
+test("a withdrawal that cannot be posted never stops the offer behind it (Checker 2 X11)", async () => {
+  const w = world();
+  try {
+    const pin3 = w.commit("#C1473 the third");
+    w.g("update-ref", "refs/remotes/origin/main", pin3);
+    writeFileSync(join(w.folder, "board-store-deploy-pc3.mjs"), `const SIGNED = "${pin3}";`);
+    writeFileSync(join(w.folder, "board-store-tree-pc3.mjs"), "tree3");
+    writeFileSync(join(w.folder, "board-store-pc3-steps.md"), "steps3");
+    const s3 = { pack: "pc3", pin: pin3, from: w.from, deploy: sha(`const SIGNED = "${pin3}";`), tree: sha("tree3"), run: sha("run"), steps: sha("steps3"), hooks: "none", land: "none", probes: "none" };
+    w.g("notes", "--ref=flight-board/pack", "add", "-f", "-m", `${safeLine(s3)}\nsigned-by: Security`, pin3);
+    w.g("notes", "--ref=flight-board/pack", "add", "-f", "-m", `UNSAFE pack=pc2 pin=${w.pin}\nsigned-by: Security`, w.pin);
+    const seen = [];
+    const r = await packOfferJob({ folder: w.folder, repoPath: w.repo, home: w.root, git: w.git, post: async (path, body) => { seen.push(`${body.kind}:${body.pack}`); if (body.kind === "withdraw") throw new Error("the network is down"); return { ok: true, status: 200, json: async () => ({}) }; } });
+    assert.deepEqual(seen, ["withdraw:pc2", "offer:pc3"]);
+    assert.equal(r.posted, true);
+  } finally { rmSync(w.root, { recursive: true, force: true }); }
+});
+
+test("an older pack whose note git cannot read is not called off, though a newer pack waits (Checker 2 X)", () => {
+  const w = world();
+  try {
+    const pin3 = w.commit("#C1473 the third");
+    writeFileSync(join(w.folder, "board-store-deploy-pc3.mjs"), `const SIGNED = "${pin3}";`);
+    // pc2's sign is withdrawn; pc3 is unsigned, so the plan is about the older pack's withdrawal alone
+    w.g("notes", "--ref=flight-board/pack", "add", "-f", "-m", `UNSAFE pack=pc2 pin=${w.pin}\nsigned-by: Security`, w.pin);
+    assert.equal(w.plan().withdraw?.pack, "pc2", "readable: called off");
+    const git = (a) => (a[0] === "notes" && a.includes("show") && a.includes(w.pin) ? null : w.git(a));
+    const p = packOfferPlan({ folder: w.folder, folderShown: "~", git });
+    assert.equal(p.withdraw, undefined, JSON.stringify(p));
   } finally { rmSync(w.root, { recursive: true, force: true }); }
 });
