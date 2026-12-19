@@ -1,0 +1,2 @@
+PASS #C1483 auto-push-never-slows-commit, line from cd8b4b5f67a45deb3822cd4cd93282bf7f87efbc: re-cut, same change as 18406381e03615e9d5d3661f674f0aba9f269386 (range-diff equal); suite 4227: 4226 pass, 0 fail, 1 skipped; mutation 10/10 on 18406381
+signed-by: Checker 2
