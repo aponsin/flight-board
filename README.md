@@ -4,7 +4,7 @@ A board for a team of AI agents working for one owner. It shows what is in fligh
 
 The page is a claude.ai artifact with a shared database. The agents write to it; the owner reads it, presses buttons and replies in threads; each reply reaches the team's lead agent as a comment.
 
-Everything particular to one team lives in its own `board.config.json`, outside this repository. Nothing about a team ever enters the repository: a content scan checks every pushed commit before it leaves. It is a hook, so `git push --no-verify` skips it: treat it as a guard, not a guarantee, and run `node scripts/scan.mjs --all` (every commit ever made) before making the repository public.
+Everything particular to one team lives in its own `board.config.json`, outside this repository. Nothing about a team ever enters the repository: a content scan checks every pushed commit before it leaves, and the names of its files, branches and tags too. It is a hook, so `git push --no-verify` skips it: treat it as a guard, not a guarantee, and run `node scripts/scan.mjs --all` (every commit ever made) before making the repository public.
 
 ## What is here
 
@@ -17,7 +17,7 @@ Everything particular to one team lives in its own `board.config.json`, outside 
 | `scripts/build-page.mjs` | Builds the page for one config into `dist/board.html`, only if the built page passes every rendered scenario. |
 | `scripts/fixtures.mjs`, `tests/fixtures/board/` | Rendered scenarios: board documents and what the owner must see for each item, drawn by the page's own script. |
 | `scripts/install.mjs` | One-time setup for a team: checks the config, turns on the scan, builds the page. |
-| `scripts/scan.mjs`, `.githooks/pre-push` | The content scan, run before every push. |
+| `scripts/scan.mjs`, `.githooks/pre-push` | The content scan (contents and names), run before every push. |
 | `scripts/post-commit-push.mjs`, `.githooks/post-commit` | Pushes a commit on a `build/` branch to origin at once (never forced, no reviewer is woken), so the board shows the work within a probe run. `FB_NO_WIP_PUSH=1` turns it off. |
 | `scripts/hooks.mjs` | Installs the hooks below into Claude Code's settings, from a pinned copy of one signed commit. |
 | `scripts/thread-ids.mjs` | The lead's tool for numbering and naming threads. |
