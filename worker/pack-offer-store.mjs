@@ -32,9 +32,12 @@ export async function offerPack(db, now, offer) {
   const bodyOf = (a) => { try { return JSON.parse(a.body)?.commands; } catch { return null; } };
   const key = (c) => JSON.stringify(c), coreKey = (c) => JSON.stringify(commandsCore(c));
   const sames = open.filter((a) => titleNum(a.title) === n);
-  const exact = sames.find((a) => key(bodyOf(a)) === key(commands));
-  const sameCore = sames.filter((a) => a !== exact && coreKey(bodyOf(a)) === coreKey(commands));
-  const same = exact ?? sameCore.find((a) => a.answered_at) ?? sameCore[0] ?? sames[0]; // an answered one of the same pack stands: his answer is not undone
+  const core = sames.filter((a) => coreKey(bodyOf(a)) === coreKey(commands));
+  const answered = core.find((a) => a.answered_at);
+  const exact = core.find((a) => !a.answered_at && key(bodyOf(a)) === key(commands));
+  // An ask he has answered stands whatever its words (his answer is not undone), and every other unanswered ask of this pack is called off; else the exact one; else the first with other restart words (corrected).
+  const same = answered ?? exact ?? core[0] ?? sames[0];
+  const sameCore = core.filter((a) => a !== same);
   const corrected = []; // the asks of this pack called off because the restart words changed
   let made;
   // An ask of this very pack with these very lines that someone already CLOSED (answered, or put away by Manager) is handled (one the program called off is not: a pack signed again may be offered again, Checker 2 F10): it is not posted again every minute.
@@ -44,7 +47,7 @@ export async function offerPack(db, now, offer) {
   if (same) {
     const have = bodyOf(same);
     if (coreKey(have) !== coreKey(commands)) return refuse(db, now, { rule: "pack-offer-same-number", detail: `pack ${offer.pack} is already offered with other hashes; a pack is replaced only by a higher number` }, null, PROGRAM);
-    if (key(have) === key(commands) || same.answered_at) made = { id: same.id, num: same.num, unchanged: true };
+    if (same.answered_at || (key(have) === key(commands))) made = { id: same.id, num: same.num, unchanged: true };
     else {
       made = await createAsk(db, now, { type: "Terminal", title, asked_by: PROGRAM, commands });
       if (!made.ok) return made;

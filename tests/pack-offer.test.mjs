@@ -383,3 +383,47 @@ test("a correction whose second write fails leaves two open asks, never none, an
   assert.deepEqual([closed.ok, closed.unchanged, closed.closed], [true, true, true]);
   assert.equal((await all(db2)).length, 1);
 });
+
+// #C1477 (Checker 2's F2 and B2/B7, Security's INFO): after a failed call-off two asks of the pack are open. The one he answered stands, whichever it is and whatever its words, and the other is called off.
+test("two open asks of one pack after a failed call-off: the one he answers stands (old words or new), the other is called off, and he is never left with no ask (#C1477, Checker 2 F2)", async () => {
+  for (const answerOld of [true, false]) {
+    const db = await board();
+    const a = await offerPack(db, T, offer({ restart: false, hooks: h("5") }));
+    let fail = true;
+    const flaky = { ...db, prepare: (sql) => { const st = db.prepare(sql); return /^UPDATE asks SET outdated_at/.test(sql) && fail ? { ...st, bind: (...x) => ({ ...st.bind(...x), run: async () => { throw new Error("D1 went away"); } }) } : st; } };
+    const next = offer({ restart: true, hooks: h("5") });
+    await assert.rejects(() => offerPack(flaky, T + MIN, next), /D1 went away/);
+    const both = await open(db);
+    assert.equal(both.length, 2);
+    const [oldAsk, newAsk] = both;
+    fail = false;
+    await answerAsk(db, T + 2 * MIN, "owner", { id: (answerOld ? oldAsk : newAsk).id, answer: "Done" });
+    const r = await offerPack(flaky, T + 3 * MIN, next);
+    assert.equal(r.ok, true, JSON.stringify(r));
+    const rows = await all(db);
+    const keep = rows.find((x) => x.id === (answerOld ? oldAsk : newAsk).id), gone = rows.find((x) => x.id === (answerOld ? newAsk : oldAsk).id);
+    assert.equal(keep.outdated_at, null, `his answered ask stands (${answerOld ? "old" : "new"} words)`);
+    assert.notEqual(gone.outdated_at, null, "the other one is called off");
+    assert.equal(gone.replaced_by, keep.num);
+    assert.equal(r.num, keep.num, "the offer's result is his answered ask");
+    const again = await offerPack(flaky, T + 4 * MIN, next);
+    assert.equal(again.unchanged, true);
+    assert.equal(again.corrected, undefined, "nothing more to call off");
+    assert.equal((await all(db)).length, 2, "no third ask");
+  }
+});
+
+test("both asks of the pack answered before the next run: neither is called off (#C1477, Checker 2 B7)", async () => {
+  const db = await board();
+  await offerPack(db, T, offer({ restart: false, hooks: h("5") }));
+  let fail = true;
+  const flaky = { ...db, prepare: (sql) => { const st = db.prepare(sql); return /^UPDATE asks SET outdated_at/.test(sql) && fail ? { ...st, bind: (...x) => ({ ...st.bind(...x), run: async () => { throw new Error("D1 went away"); } }) } : st; } };
+  const next = offer({ restart: true, hooks: h("5") });
+  await assert.rejects(() => offerPack(flaky, T + MIN, next), /D1 went away/);
+  fail = false;
+  for (const a of await open(db)) await answerAsk(db, T + 2 * MIN, "owner", { id: a.id, answer: "Done" });
+  const r = await offerPack(flaky, T + 3 * MIN, next);
+  assert.equal(r.ok, true);
+  assert.deepEqual((await all(db)).map((x) => x.outdated_at), [null, null], "he answered both: both stand");
+  assert.equal(r.corrected, undefined);
+});

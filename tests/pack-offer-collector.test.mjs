@@ -7,12 +7,14 @@ import { mkdtempSync, writeFileSync, readFileSync, rmSync, existsSync } from "no
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { readCalledOff, CALLED_OFF_FILE, hooksPinNow, trackReadFailure, readFailedLong, READ_FAIL_FILE, READ_FAIL_WAKE_MS, restartNeeded, packOfferPlan, packOfferJob, cardNumbers, installedPin, packHashes, packUnsigned, rangeSecure } from "../collector/pack-offer.mjs";
+import { readCalledOff, CALLED_OFF_FILE, hooksPinNow, hooksPinRead, trackReadFailure, readFailedLong, READ_FAIL_FILE, READ_FAIL_WAKE_MS, restartNeeded, packOfferPlan, packOfferJob, cardNumbers, installedPin, packHashes, packUnsigned, rangeSecure } from "../collector/pack-offer.mjs";
 import { packBuildJob } from "../collector/pack-build.mjs";
 import { safeLine } from "../worker/pack-offer.mjs";
 import { packReviewCards } from "../collector/store-dispatch.mjs";
 import { dispatchLine } from "../gate/reset.mjs";
 import { probeFetch } from "../scripts/probe-fetch.mjs";
+import { makeDb } from "./helpers/d1-sqlite.mjs";
+import { offerPack } from "../worker/pack-offer-store.mjs";
 
 const sha = (s) => createHash("sha256").update(s).digest("hex");
 function world({ subject = "#C1472 the new one" } = {}) {
@@ -354,8 +356,8 @@ test("the restart line: asked for only when the pack changes gate/stop.mjs, gate
     assert.equal(restartNeeded(w.git, b2, p2), false, "the page alone");
     const o2 = change("scripts/other.mjs");
     assert.equal(restartNeeded(w.git, p2, o2), false, "a script no hook imports");
-    assert.equal(restartNeeded(() => null, p2, o2), true, "a git that cannot say");
-    assert.equal(restartNeeded((a) => (a[0] === "diff" ? null : w.git(a)), p2, o2), true, "a diff that failed");
+    assert.equal(restartNeeded(() => null, p2, o2), null, "a git that cannot say: no answer");
+    assert.equal(restartNeeded((a) => (a[0] === "diff" ? null : w.git(a)), p2, o2), null, "a diff that failed: no answer");
     // a file the hook imported until this pack dropped the import: it is changed, and only the old end's closure reaches it
     put("gate/stop.mjs", 'import { a } from "../scripts/config.mjs";\nimport { b } from "./session.mjs";\n');
     put("gate/session.mjs", 'export const b = 1;\n');
@@ -504,9 +506,9 @@ test("the restart words count what hookEntries writes and what git could not rea
     assert.equal(restartNeeded(w.git, b3, page), false, "the page alone");
     // git cannot read a hook file that is there (the diff works): restart; a file that is not there is not a failure
     const showFails = (name) => (a) => (a[0] === "show" && a[1].endsWith(`:${name}`) ? null : w.git(a));
-    assert.equal(restartNeeded(showFails("gate/session.mjs"), b3, page), true, "an imported hook file that cannot be read");
-    assert.equal(restartNeeded(showFails("gate/stop.mjs"), b3, page), true, "a hook entry that cannot be read");
-    assert.equal(restartNeeded((a) => (a[0] === "ls-tree" ? null : w.git(a)), b3, page), true, "ls-tree failed");
+    assert.equal(restartNeeded(showFails("gate/session.mjs"), b3, page), null, "an imported hook file that cannot be read: no answer");
+    assert.equal(restartNeeded(showFails("gate/stop.mjs"), b3, page), null, "a hook entry that cannot be read: no answer");
+    assert.equal(restartNeeded((a) => (a[0] === "ls-tree" ? null : w.git(a)), b3, page), null, "ls-tree failed: no answer");
     // a file only the NEW end imports: stop.mjs gains an import of gate/newer.mjs, which changes in the same pack
     put("gate/stop.mjs", 'import { b } from "./session.mjs";\nimport { n } from "./newer.mjs";\n'); put("gate/newer.mjs", "export const n = 1;\n");
     const b4 = w.g("rev-parse", "HEAD");
@@ -572,4 +574,80 @@ test("the job gives the plan the commit the hooks run: a page-only pack posts re
     assert.equal(b?.kind, "offer");
     assert.equal(b.restart, false, "the hooks run the installed commit and the pack changes only the page");
   } finally { rmSync(w.root, { recursive: true, force: true }); }
+});
+
+// #C1477 (Checker 2's F1): a read that fails is not "the restart need changed". A failed git read (ls-tree, show, diff) or a settings file that exists and cannot be parsed decides nothing that run: the open ask
+// stays as he reads it, nothing is posted, and the next good run finds nothing to correct. Through the job and the real store.
+test("one failed read between two good runs writes no new ask: git failing for a hook file, and a settings file that cannot be parsed (#C1477, Checker 2 F1)", async () => {
+  const w = world();
+  try {
+    const put = (f, text) => { execFileSync("mkdir", ["-p", join(w.repo, f.split("/").slice(0, -1).join("/") || ".")]); writeFileSync(join(w.repo, f), text); };
+    put("gate/stop.mjs", "stop 1\n"); put("gate/first-push.mjs", "push 1\n"); put("worker/page.mjs", "page 1\n");
+    w.g("add", "-A"); w.g("commit", "-q", "-m", "#C2 hooks at this commit");
+    const installedNow = w.g("rev-parse", "HEAD");
+    put("worker/page.mjs", "page 2\n");
+    w.g("add", "-A"); w.g("commit", "-q", "-m", "#C4 page only");
+    const pin = w.g("rev-parse", "HEAD");
+    w.g("update-ref", "refs/remotes/origin/main", pin);
+    writeFileSync(join(w.folder, "board-store-deploy-pc2.mjs"), `const SIGNED = "${pin}";`);
+    writeFileSync(join(w.folder, "board-store-deploy-pc1.mjs"), `const SIGNED = "${installedNow}";`);
+    writeFileSync(join(w.folder, "board-store-deploy-pc1.done"), installedNow);
+    w.g("notes", "--ref=flight-board/security", "add", "-f", "-m", "SECURE ok", installedNow);
+    w.g("notes", "--ref=flight-board/security", "add", "-f", "-m", "SECURE ok", pin);
+    writeFileSync(join(w.folder, "board-store-hooks-pc2.mjs"), "hooks");
+    w.g("notes", "--ref=flight-board/pack", "add", "-f", "-m", `${safeLine({ ...w.sign(), pin, from: installedNow, deploy: sha(`const SIGNED = "${pin}";`), hooks: sha("hooks") })}\nsigned-by: Security`, pin);
+    const cmd = (file) => `'/node' '/h/.flight-board/install/${installedNow}/gate/${file}' --config '/c'`;
+    execFileSync("mkdir", ["-p", join(w.root, ".claude")]);
+    const settings = join(w.root, ".claude", "settings.json");
+    const good = JSON.stringify({ hooks: { Stop: [{ hooks: [{ type: "command", command: cmd("stop.mjs") }] }], PreToolUse: [{ hooks: [{ type: "command", command: cmd("first-push.mjs") }] }] } });
+    writeFileSync(settings, good);
+    const db = makeDb();
+    await db.prepare("INSERT INTO evidence (key, value, read_at) VALUES ('knobs', ?, ?)").bind(JSON.stringify({ values: { packOfferOn: 1 }, ignored: [] }), 1_800_000_000_000).run();
+    let t = 1_800_000_000_000, posts = 0;
+    const post = async (_p, b) => { posts++; const r = await offerPack(db, (t += 60_000), b); return { ok: r.ok === true, status: 200, json: async () => r }; };
+    const openAsks = () => db.prepare("SELECT id, num, body FROM asks WHERE asked_by = 'Program' AND closed_at IS NULL AND outdated_at IS NULL ORDER BY num").all().then((r) => r.results);
+    const run = (git = w.git) => packOfferJob({ folder: w.folder, repoPath: w.repo, home: w.root, post, git });
+    await run();
+    const first = await openAsks();
+    assert.equal(first.length, 1);
+    assert.match(JSON.parse(first[0].body).commands.join("\n"), /No restart needed/);
+    const before = posts, total = async () => (await db.prepare("SELECT COUNT(*) AS n FROM asks").first()).n;
+    const asks = await total();
+    // one failed git read of a hook file in the middle: nothing posted, the same ask open
+    await run((a) => (a[0] === "ls-tree" ? null : w.git(a)));
+    await run((a) => (a[0] === "show" ? null : w.git(a)));
+    await run((a) => (a[0] === "diff" ? null : w.git(a)));
+    assert.equal(posts, before, "nothing was posted on a failed read");
+    // a settings file that exists and cannot be parsed
+    writeFileSync(settings, "{ not json");
+    await run();
+    assert.equal(posts, before, "nor on a settings file that cannot be parsed");
+    assert.equal(packOfferPlan({ folder: w.folder, folderShown: "~/p", git: w.git, hooksPin: null, hooksUnreadable: true }).readFailed, true, "and it counts as a failed read, so a failure that lasts wakes Boardsmith");
+    writeFileSync(settings, good);
+    await run();
+    const last = await openAsks();
+    assert.deepEqual(last.map((x) => x.id), first.map((x) => x.id), "the same ask is open, as he read it");
+    assert.equal(await total(), asks, "no new ask was written, and none called off");
+    // a settings file that is missing is a fact, not a failed read: the hooks commit is unknown, so it asks for the restart (once)
+    execFileSync("rm", [settings]);
+    await run();
+    const missing = await openAsks();
+    assert.equal(missing.length, 1);
+    assert.match(JSON.parse(missing[0].body).commands.join("\n"), /Now quit the app/);
+  } finally { rmSync(w.root, { recursive: true, force: true }); }
+});
+
+test("hooksPinRead: a missing settings file is no hooks (not unreadable); one that cannot be parsed is unreadable; restartNeeded says null when git does not answer for the pack's own commit and true for a base this repository lacks (#C1477)", () => {
+  const home = mkdtempSync(join(tmpdir(), "pack-hp-"));
+  const w = world();
+  try {
+    assert.deepEqual(hooksPinRead(home), { pin: null, unreadable: false }, "no file");
+    execFileSync("mkdir", ["-p", join(home, ".claude")]);
+    writeFileSync(join(home, ".claude", "settings.json"), "{ not json");
+    assert.deepEqual(hooksPinRead(home), { pin: null, unreadable: true }, "not json");
+    writeFileSync(join(home, ".claude", "settings.json"), JSON.stringify({ hooks: {} }));
+    assert.deepEqual(hooksPinRead(home), { pin: null, unreadable: false }, "no hooks: a fact");
+    assert.equal(restartNeeded(() => null, w.from, w.pin), null, "git does not answer");
+    assert.equal(restartNeeded(w.git, "c".repeat(40), w.pin), true, "a base commit this repository does not have");
+  } finally { rmSync(home, { recursive: true, force: true }); rmSync(w.root, { recursive: true, force: true }); }
 });
