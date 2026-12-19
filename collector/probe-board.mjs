@@ -3,12 +3,14 @@
 // Secrets come from the env file and are never logged. The evidence and usage jobs (git, GitHub, sessions) are separate.
 import { readFileSync } from "node:fs";
 import { dirname, isAbsolute } from "node:path";
-import { tmpdir } from "node:os";
+import { tmpdir, homedir } from "node:os";
 import { runChild, startRun, JOBS } from "./probe-run.mjs";
 import { pairCoversFor, boardRepoPath } from "./pair-wait.mjs";
 import { dispatchRun, writeStackQueue, writeOpenAsks, writeLandHolds } from "./store-dispatch.mjs";
 import { checkConfig, fullConfig, boardId, home } from "../scripts/config.mjs";
 import { kickMedia } from "./media-kick.mjs";
+import { packOfferJob, packUnsigned } from "./pack-offer.mjs";
+import { packBuildJob, packSettingOn } from "./pack-build.mjs";
 
 export const SEND_TIMEOUT_MS = 25_000;  // two of them fit inside the ask job's limit (#C1208)
 // #C1441: the timeout, the Access headers and the one fetch that carries them live in scripts/probe-fetch.mjs; re-exported here for the collector.
@@ -95,7 +97,8 @@ export async function dispatchJob({ base, headers, fetchImpl = fetch, dir, roste
   // #C1013: a pair built and waiting for the install covers the cards it descends from: no build turn for them. No pairFolder: nothing skipped.
   let covers = pairCovers ?? null;
   if (covers === null) { try { covers = pairCoversFor({ folder: pairFolder, repoPath }); } catch (e) { log(`dispatch: waiting pair not read: ${e?.message ?? e}`); } }
-  const run = dispatchRun(view, { dir, roster, lead, ceiling, now: now(), log, pairCovers: covers, reviewers }); // #C1098: the checker phase's reviewer per repository; #C973: the quota ceiling from the team config
+  let packReview = null; try { packReview = packUnsigned({ folder: pairFolder, repoPath, setting: packSettingOn(view) }); } catch (e) { log(`dispatch: pack sign not read: ${e?.message ?? e}`); }
+  const run = dispatchRun(view, { dir, roster, lead, ceiling, now: now(), log, pairCovers: covers, reviewers, packReview }); // #C1098: the checker phase's reviewer per repository; #C973: the quota ceiling from the team config
   // #C914: the queue file the builder's stack-ready command reads (ids only). A failed write never stops the dispatch.
   try { writeStackQueue(view, { dir, now: now() }); } catch (e) { log(`dispatch: stack-queue.json not written: ${e?.message ?? e}`); }
   // #C957: the open asks' numbers, for the Stop hook's red-ask check. A failed write never stops the dispatch.
@@ -110,6 +113,10 @@ export async function dispatchJob({ base, headers, fetchImpl = fetch, dir, roste
       if (!w.ok) log(`dispatch: build start for ${card} answered ${w.status}`);
     } catch (e) { log(`dispatch: build start for ${card} not posted: ${e?.message ?? e}`); }
   }
+  // #C1474: what landed whole is packed by the script at main's tip (the setting packOfferOn gates it). A failure here never stops the dispatch.
+  try { packBuildJob({ view, folder: pairFolder, repoPath, dir, now: now(), log }); } catch (e) { log(`dispatch: pack build not run: ${e?.message ?? e}`); }
+  // #C1474: a built pack Security signed is offered to the owner for install (the Worker takes it only while its packOfferOn setting is 1). A failure here never stops the dispatch.
+  try { await packOfferJob({ folder: pairFolder, repoPath, home: homedir(), post: (path, body) => post(fetchImpl, base, headers, path, body), log }); } catch (e) { log(`dispatch: pack offer not run: ${e?.message ?? e}`); }
   return run;
 }
 // The cards whose builder the dispatch wakes to build from nothing: step build, no sha (a rework has a sha, an outside card another step).

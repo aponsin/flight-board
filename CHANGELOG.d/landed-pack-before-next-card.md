@@ -1,0 +1,5 @@
+### Added
+
+- The install of what has landed no longer waits for a person to build and post it (#C1474, the owner's pick on #T2340). With the new setting `packOfferOn` at 1 (it is 0, off, until the owner turns it on), the collector makes the pack when what has landed is whole (a group with a card not yet landed, a paused, blocked or held card, and a landing that changed only tests and docs build nothing), Security's review of the pack is woken at once, and once Security has signed it with `scripts/sign-pack.mjs` the program posts the install ask to the owner, naming the card numbers and the pack number only. A newer pack calls an earlier open ask off with a link to the new one; an answered ask is never touched; a withdrawn sign calls its ask off. The program asks under its own reserved name, which no role can use.
+- A landed card that no pack holds for 30 minutes is now also a turn for its owner, not only a line in Manager's inbox.
+- The pre-push scan skips a 64-hex hash as it skips a 40-hex commit id; a phone number beside one is still caught.
