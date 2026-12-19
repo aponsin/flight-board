@@ -575,7 +575,7 @@ export function agentStallCards(view, now, lead = "Manager") {
 // `packReview` is { pack: "pc155" } or null, from the collector (collector/pack-offer.mjs packUnsigned); nothing is woken for a signed pack or when none waits.
 export const packReviewCards = (p) => (p && typeof p.pack === "string" && /^pc\d{1,6}$/.test(p.pack)
   ? (p.unreadable
-    // #C1476: the program could not read a pack's note for a long while (git or the notes fetch down): Boardsmith is woken to see why; nothing is offered or called off on it.
+    // #C1476: the program could not read a pack's note for a long while (git cannot read the local notes ref): Boardsmith is woken to see why; nothing is offered or called off on it.
     ? [{ id: `pack-read-${p.pack}`, who: "Boardsmith", status: "active", num: null, waitingOn: null, turns: [{ role: "Boardsmith", phase: "ship", step: "packread" }] }]
     : [{ id: `pack-review-${p.pack}`, who: "Security", status: "active", num: null, waitingOn: null, turns: [{ role: "Security", phase: "ship", step: "packsign" }] }])
   : []);
