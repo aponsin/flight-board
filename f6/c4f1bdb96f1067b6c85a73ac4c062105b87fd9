@@ -1,0 +1,1 @@
+SECURE: landed-card-ask-land-green #C1478 at f6c4f1bdb96f1067b6c85a73ac4c062105b87fd9, line from 530885779e9493c5dde6e403be39b699fa47c981 (1 commit). Re-cut of cd1f7bb7ba17255f4440b739935771b29b833d9e, range-diff equal, only its empty first commit dropped, so its review and mutations (7/8, the survivor equivalent) stand. Suite 4196 pass 0 fail 1 skipped; Security
