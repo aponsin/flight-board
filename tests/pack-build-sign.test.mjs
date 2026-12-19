@@ -232,3 +232,75 @@ test("a build recorded as done for one installed pin does not stop a build for a
     assert.equal(r.built, true, `another installed pin is another build: ${JSON.stringify(r)}`);
   } finally { rmSync(w.folder, { recursive: true, force: true }); }
 });
+
+// Manager, Security R6 and Checker 2 F13: every path that builds goes through the same "may this be packed" check. One test per path: the first build, a rebuild of a pack signed from a replaced pin,
+// a retry after a failure, and a replacement of an older waiting pack; each with a held (paused) landed card and with a group that is not whole, each with a positive control that builds without them.
+const HELD = (extra = {}) => [card(9, { paused: 1, ...extra })];
+const groupNotWhole = (packedEv = {}) => ({ cards: [card(1, { batch: "g-x" }), card(2, { batch: "g-x" })], evs: { "c-1": { ...landedEv, ...packedEv }, "c-2": { phase: "checker", headSha12: "bbbbbbbbbbbb" } } });
+function stale(w) {
+  const from = "a".repeat(40), other = "d".repeat(40);
+  writeFileSync(join(w.folder, "board-store-deploy-pc2.mjs"), `const SIGNED = "${w.tip}";`);
+  writeFileSync(join(w.folder, "board-store-deploy-pc1.mjs"), `const SIGNED = "${other}";`);
+  writeFileSync(join(w.folder, "board-store-deploy-pc1.done"), other);
+  const note = `SAFE pack=pc2 pin=${w.tip} from=${from} deploy=${"1".repeat(64)} tree=${"2".repeat(64)} run=${"3".repeat(64)} steps=${"4".repeat(64)} hooks=none land=none probes=none\nsigned-by: Security`;
+  return (a) => (a[0] === "notes" ? (a.includes("list") ? `abc ${w.tip}` : note) : w.git(a));
+}
+test("path 1, the first build: a held landed card or a group that is not whole stops it; without them it builds", () => {
+  const w = jobWorld(["worker/a.mjs"]);
+  try {
+    const go = (v) => packBuildJob({ view: v, folder: w.folder, repoPath: "/r", dir: w.folder, git: w.git, run: () => ({ status: 0 }), secure: SECURE_OK });
+    const held = go(view([card(1), ...HELD()]));
+    assert.equal(held.built, false);
+    assert.match(held.why, /a landed card is held: #C9/);
+    const g = groupNotWhole();
+    assert.match(go(view(g.cards, g.evs)).why, /a group is not whole/);
+    assert.equal(go(view([card(1)])).built, true, "the control builds");
+  } finally { rmSync(w.folder, { recursive: true, force: true }); }
+});
+test("path 2, a rebuild of a pack signed from a replaced pin: a held landed card stops it (Security R6, Checker 2 F13), so does a group that is not whole; without them it rebuilds", () => {
+  const w = jobWorld(["worker/a.mjs"]);
+  try {
+    const git = stale(w), calls = [];
+    const go = (v) => packBuildJob({ view: v, folder: w.folder, repoPath: "/r", dir: w.folder, git, run: (c, a) => { calls.push(c); return { status: 0 }; }, secure: SECURE_OK });
+    const packedOne = (extra = {}) => ({ "c-1": { ...landedEv, packed: true, pack: 2 }, ...extra });
+    for (const extra of [{ paused: 1 }, { blocked_reason: "waits" }, { hold_end: "a-open" }]) {
+      const held = go({ ...view([card(1), card(9, extra)], packedOne()), asks: [{ id: "a-open", closed_at: null, outdated_at: null }] });
+      assert.equal(held.built, false, JSON.stringify(extra));
+      assert.match(held.why, /a landed card is held: #C9/, JSON.stringify(extra));
+    }
+    const g = groupNotWhole({ packed: true, pack: 2 });
+    assert.match(go(view(g.cards, g.evs)).why, /a group is not whole/);
+    assert.equal(calls.length, 0, "no build was started on a blocked path");
+    const ok = go(view([card(1)], packedOne()));
+    assert.equal(ok.built, true, `the control rebuilds: ${JSON.stringify(ok)}`);
+  } finally { rmSync(w.folder, { recursive: true, force: true }); }
+});
+test("path 3, a retry after a failure: a held landed card or a group that is not whole stops it too; without them it is tried again after 15 minutes", () => {
+  const w = jobWorld(["worker/a.mjs"]);
+  try {
+    const T0 = 1_800_000_000_000, calls = [];
+    const go = (v, at) => packBuildJob({ view: v, folder: w.folder, repoPath: "/r", dir: w.folder, git: w.git, run: () => { calls.push(1); return { status: calls.length === 1 ? 1 : 0 }; }, now: at, secure: SECURE_OK });
+    assert.equal(go(view([card(1)]), T0).why, "make-pair failed");
+    assert.equal(calls.length, 1);
+    assert.match(go(view([card(1), ...HELD()]), T0 + 16 * 60_000).why, /a landed card is held: #C9/);
+    const g = groupNotWhole();
+    assert.match(go(view(g.cards, g.evs), T0 + 16 * 60_000).why, /a group is not whole/);
+    assert.equal(calls.length, 1, "no retry was started on a blocked path");
+    assert.equal(go(view([card(1)]), T0 + 16 * 60_000).built, true, "the control retries");
+  } finally { rmSync(w.folder, { recursive: true, force: true }); }
+});
+test("path 4, a replacement of an older waiting pack by a new one at a new tip: a held landed card or a group that is not whole stops it; without them it replaces", () => {
+  const w = jobWorld(["worker/a.mjs"]);
+  try {
+    writeFileSync(join(w.folder, "board-store-deploy-pc2.mjs"), `const SIGNED = "${"c".repeat(40)}";`); // an older tip waits, unsigned
+    const calls = [];
+    const go = (v) => packBuildJob({ view: v, folder: w.folder, repoPath: "/r", dir: w.folder, git: w.git, run: () => { calls.push(1); return { status: 0 }; }, secure: SECURE_OK });
+    assert.match(go(view([card(1), ...HELD()])).why, /a landed card is held: #C9/);
+    const g = groupNotWhole();
+    assert.match(go(view(g.cards, g.evs)).why, /a group is not whole/);
+    assert.equal(calls.length, 0);
+    const ok = go(view([card(1)]));
+    assert.equal(ok.built, true, JSON.stringify(ok));
+    assert.equal(ok.n, 3, "the new pack replaces the waiting one");
+  } finally { rmSync(w.folder, { recursive: true, force: true }); }
+});

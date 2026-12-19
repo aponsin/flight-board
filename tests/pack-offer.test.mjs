@@ -14,7 +14,7 @@ import { KNOBS } from "../worker/knobs.mjs";
 const T = 1_800_000_000_000, MIN = 60_000;
 const h = (c, n = 64) => c.repeat(n);
 const SIGN = { pack: "pc155", pin: h("b", 40), from: h("a", 40), deploy: h("1"), tree: h("2"), run: h("3"), steps: h("4"), hooks: "none", land: "none", probes: "none" };
-const offer = (extra = {}) => ({ kind: "offer", folder: "~/Documents/Packs", installed: SIGN.from, cards: [1472], kept: [], ...SIGN, ...extra });
+const offer = (extra = {}) => ({ kind: "offer", folder: "~/Documents/Packs", installed: SIGN.from, cards: [1472], kept: [], restart: true, ...SIGN, ...extra });
 const SECRET = "s".repeat(43);
 const sha = async (s) => Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s)))).map((b) => b.toString(16).padStart(2, "0")).join("");
 async function board(on = true) {
@@ -52,15 +52,15 @@ test("Security's sign line: exactly its fields in its order; anything else is no
   assert.equal(parseUnsafe(`UNSAFE pack=pc155 pin=${h("b", 40)} why=x`), null);
 });
 
-test("a pack's note: blocks of a sign line and signed-by: Security; the newest block for the pack wins, UNSAFE withdraws, a block with another signer or more lines counts for nothing", () => {
+test("a pack's note: blocks of a sign line and signed-by: Security; the newest block for the pack wins, UNSAFE withdraws, a block that is not exactly the tool's two lines counts against the pack", () => {
   const safe = `${safeLine(SIGN)}\nsigned-by: Security`, unsafe = `UNSAFE pack=pc155 pin=${h("b", 40)}\nsigned-by: Security`;
   assert.equal(signOf(safe, "pc155", SIGN.pin).state, "safe");
   assert.deepEqual(signOf(safe, "pc155", SIGN.pin).sign, SIGN);
   assert.equal(signOf(`${safe}\n\n${unsafe}`, "pc155", SIGN.pin).state, "withdrawn");
   assert.equal(signOf(`${unsafe}\n\n${safe}`, "pc155", SIGN.pin).state, "safe", "the newest wins");
-  assert.equal(signOf(`${safeLine(SIGN)}\nsigned-by: Builder`, "pc155", SIGN.pin).state, "none");
-  assert.equal(signOf(`${safeLine(SIGN)}`, "pc155", SIGN.pin).state, "none", "no signer line");
-  assert.equal(signOf(`${safeLine(SIGN)}\nsigned-by: Security\nmore`, "pc155", SIGN.pin).state, "none", "nothing else in the block");
+  assert.equal(signOf(`${safeLine(SIGN)}\nsigned-by: Builder`, "pc155", SIGN.pin).state, "withdrawn", "another signer");
+  assert.equal(signOf(`${safeLine(SIGN)}`, "pc155", SIGN.pin).state, "withdrawn", "no signer line");
+  assert.equal(signOf(`${safeLine(SIGN)}\nsigned-by: Security\nmore`, "pc155", SIGN.pin).state, "withdrawn", "nothing else in the block");
   assert.equal(signOf(safe, "pc156", SIGN.pin).state, "none", "another pack");
   assert.equal(signOf(safe, "pc155", h("c", 40)).state, "none", "another pin");
 });
@@ -149,11 +149,20 @@ test("a pack with a hooks, landing or probe step carries each as its own line wi
   const o = offer({ hooks: h("5"), land: h("6"), probes: h("7") });
   const c = installCommands(o);
   assert.equal(c.length, 5);
+  assert.ok(!c.some((l) => /No restart needed/.test(l)), "a pack that changes a hook file asks for the restart");
   assert.match(c[1], new RegExp(`board-store-hooks-pc155\\.mjs \\| cut -c1-64\\)" = ${h("5")} \\]; then node ~/Documents/Packs/board-store-hooks-pc155\\.mjs;`));
   assert.match(c[2], /quit the app and open it again/);
   assert.match(c[3], new RegExp(`board-store-land-pc155\\.mjs.*= ${h("6")}`));
   assert.match(c[4], new RegExp(`board-store-probes-pc155\\.mjs.*= ${h("7")}`));
   assert.equal(installCommands(offer({ land: h("6") })).length, 2, "only the steps the pack has");
+  // a pack that changes no file a session has loaded: the restart line says none is needed and to ignore the hooks line's last words
+  const n = installCommands(offer({ hooks: h("5"), restart: false }));
+  assert.equal(n.length, 3);
+  assert.ok(!n.some((l) => /quit the app/.test(l)));
+  assert.match(n[2], /No restart needed/);
+  assert.match(n[2], /Ignore the last words of the hooks line/);
+  assert.equal(installCommands(offer({ restart: false })).length, 1, "no hooks step: no restart line at all");
+  for (const bad of [undefined, null, 1, "true", "yes"]) assert.equal(packOfferRefusal(offer({ restart: bad }), { on: true })?.rule, "pack-offer-shape", String(bad));
   assert.equal(packOfferRefusal(o, { on: true }), null);
 });
 
@@ -261,4 +270,47 @@ test("a pack called off and then signed again with the same files is offered aga
   assert.equal(again.ok, true, JSON.stringify(again));
   assert.equal(again.unchanged, undefined, "a new ask, not 'closed, unchanged'");
   assert.equal((await open(db)).length, 1);
+});
+
+test("Security's spellings: only the tool's exact SAFE is safe; every other note is not safe and calls the ask off; a note for another pack is not about this one (#C1476, Security R4)", () => {
+  const pin = SIGN.pin, safe = `${safeLine(SIGN)}\nsigned-by: Security`, S = (n) => signOf(n, "pc155", pin).state;
+  const unsafeOf = (pack, p) => `UNSAFE pack=${pack} pin=${p}\nsigned-by: Security`;
+  assert.equal(S(safe), "safe");
+  assert.equal(S(`${safe}\n`), "safe", "a trailing newline");
+  const against = {
+    "1 the tool's UNSAFE": unsafeOf("pc155", pin),
+    "2 UNSAFE with a reason": `UNSAFE pack=pc155 pin=${pin} why=bad\nsigned-by: Security`,
+    "3 a reason line": `UNSAFE pack=pc155 pin=${pin}\nsigned-by: Security\nthe hooks step reads the token`,
+    "4 UNSAFE alone": "UNSAFE",
+    "5 UNSAFE and a pack": `UNSAFE: pack pc155 at ${pin}; reason`,
+    "6 UNSAFE pc155": "UNSAFE pc155",
+    "7 commas": `UNSAFE pack=pc155, pin=${pin}, bad`,
+    "8 lower case": unsafeOf("pc155", pin).replace("UNSAFE", "unsafe"),
+    "9 RISKS": `RISKS: pc155 reads the token\nsigned-by: Security`,
+    "9b do not install": "do not install pc155",
+    "10a SAFE with a wrong field": safe.replace(`deploy=${h("1")}`, `deploy=${h("1", 63)}`),
+    "10b SAFE with a missing field": safe.replace(" probes=none", ""),
+    "10c SAFE by another signer": `${safeLine(SIGN)}\nsigned-by: Builder`,
+    "10d SAFE with no signer": safeLine(SIGN),
+    "11 SAFE with extra text": `${safeLine(SIGN)} but check the hooks\nsigned-by: Security`,
+    "12 extra spaces": safe.replace("SAFE pack", "SAFE  pack"),
+    "13 lower-case safe": safe.replace("SAFE", "safe"),
+    "14 free text only": "looks fine to me",
+    "15 UNSAFE for the pin only": `UNSAFE pin=${pin}`,
+    "16 SECURE": "SECURE ok",
+  };
+  for (const [name, note] of Object.entries(against)) {
+    assert.equal(S(note), "withdrawn", name);
+    assert.equal(S(`${safe}\n\n${note}`), "withdrawn", `${name}: after a good SAFE`);
+    assert.equal(S(`${note}\n\n${safe}`), "safe", `${name}: a later good SAFE restores it`);
+  }
+  assert.equal(S(""), "none", "an empty note is no note");
+  assert.equal(S(null), "none");
+  // another pack or pin in the tool's own form says nothing about this one: pc15 is not pc155, and a rebuilt pack at the same tip has two blocks
+  assert.equal(S(`${safe}\n\n${unsafeOf("pc15", pin)}`), "safe");
+  assert.equal(S(`${safe}\n\n${unsafeOf("pc1555", pin)}`), "safe");
+  assert.equal(S(`${safe}\n\n${unsafeOf("pc155", h("9", 40))}`), "safe");
+  assert.equal(S(`${safe}\n\n${safeLine({ ...SIGN, pack: "pc156" })}\nsigned-by: Security`), "safe");
+  assert.equal(signOf(`${safeLine({ ...SIGN, pack: "pc156" })}\nsigned-by: Security`, "pc155", pin).state, "none");
+  assert.equal(S(`${unsafeOf("pc15", pin)}`), "none", "no block about this pack");
 });

@@ -13,7 +13,7 @@ import { offerPack } from "../worker/pack-offer-store.mjs";
 const NOW = 1_800_000_000_000, MIN = 60e3, T = NOW;
 const h = (c, n = 64) => c.repeat(n);
 const SIGN = { pack: "pc9", pin: h("b", 40), from: h("a", 40), deploy: h("1"), tree: h("2"), run: h("3"), steps: h("4"), hooks: "none", land: "none", probes: "none" };
-const offer = { kind: "offer", folder: "~/Documents/Packs", installed: SIGN.from, cards: [1472], kept: [], ...SIGN };
+const offer = { kind: "offer", folder: "~/Documents/Packs", installed: SIGN.from, cards: [1472], kept: [], restart: true, ...SIGN };
 const FULL = "1130018f739472502be94627a0f026e6cf8229c3";
 const landedEv = { lit: ["ship"], phase: "ship", headSha: FULL, headSha12: FULL.slice(0, 12), repoFull: "aponsin/flight-board", signed: ["checker", "security"], onMain: true };
 const knobs = async (db) => { await db.prepare("INSERT INTO evidence (key, value, read_at) VALUES ('knobs', ?, ?)").bind(JSON.stringify({ values: { packOfferOn: 1 }, ignored: [] }), T).run(); };

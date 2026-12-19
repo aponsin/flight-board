@@ -180,6 +180,7 @@ export const DISPATCH_STEPS = {
   shipcigreen: "SHIP CI FINISHED GREEN: the candidate's run passed; check that it merged and deployed, then continue the ship",
   shipcired: "SHIP CI ENDED WITHOUT PASSING (or went by between two reads): read the candidate's run and the live version, then continue the ship or cut the next candidate",
   // #C1474: a pack built by the program (or by hand) that Security has not signed, or signed from a pin that is no longer the installed one: read its files against its commits and sign it with scripts/sign-pack.mjs (SAFE, or UNSAFE to withdraw).
+  packread: "is the program that offers deploy packs: it could not read a pack's sign note for over half an hour (git or the notes fetch is failing), so nothing is offered or called off; find out why (git -C the repository notes --ref=flight-board/pack list) and fix it",
   packsign: "is a deploy pack built and waiting for your sign (or its sign was made from an older install and needs a fresh one); review its commits and files and sign it with node scripts/sign-pack.mjs safe <pack> (its flags are in the file's header), or unsafe <pack> to withdraw it",
   folddue: "FOLD DUE: 5 or more DATA fragments wait in docs/DATA.d on main; cut the fold card (a Board-Id starting fold-data-fragments, a branch that only runs node scripts/data-fragments.mjs --write), push it and send READY",
 };

@@ -47,16 +47,17 @@ export function packBuildDecision(view, { now = Date.now(), endPassed = endPasse
   const waitsForPack = all.filter((c) => Number.isInteger(c.num) && stageOf(c, evidenceOf(c.id)) === "landed" && !open(evidenceOf(c.id)));
   const held = (c) => !!c.paused || (typeof c.blocked_reason === "string" && c.blocked_reason !== "") || holdOpen(c, now, endPassed);
   const ready = waitsForPack.filter((c) => !held(c));
-  if (!ready.length) return { build: false, why: NOTHING_WAITS };
-  // Main's tip carries every landed card, so a landed card that is held, paused or blocked stops the pack (it would ride in it): nothing is built until its hold is lifted.
+  // "May this be packed?" is asked BEFORE anything else, so that every path that builds (the first build, a rebuild of a pack signed from a replaced pin, a retry after a failure, a replacement of
+  // an older pack) goes through it: main's tip carries every landed card, so a landed card that is held, paused or blocked stops the pack (it would ride in it) until its hold is lifted, and a group
+  // with a landed member and another not landed is not whole (main's tip carries part of it). Only then does "nothing waits" say that there is nothing to build.
   const heldLanded = waitsForPack.filter(held);
   if (heldLanded.length) return { build: false, why: `a landed card is held: ${heldLanded.map((c) => `#C${c.num}`).join(", ")}` };
-  // A group with a landed member and another not landed is not whole: main's tip carries part of it.
   for (const c of all) {
     if (!batchOf(c) || !landed(c)) continue;
     const waits = groupStage(c, all, evidenceOf, { need: "landed", except: c.id }).waitsFor;
     if (waits.length) return { build: false, why: `a group is not whole: ${waits.map((w) => (Number.isInteger(w.num) ? `#C${w.num}` : "a card")).join(", ")} not landed` };
   }
+  if (!ready.length) return { build: false, why: NOTHING_WAITS };
   return { build: true, cards: ready.map((c) => c.num).sort((a, b) => a - b) };
 }
 

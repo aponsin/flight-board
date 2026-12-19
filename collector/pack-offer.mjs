@@ -10,8 +10,8 @@
 // signed SECURE by Security (a line note counts, as the landing counts it); and the commits name at least one #C number. A card id, a group name or a commit message is never sent: only numbers.
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync, readdirSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, readFileSync, readdirSync, writeFileSync, rmSync } from "node:fs";
+import { join, posix } from "node:path";
 import { signOf, packNumber, packOfferRefusal } from "../worker/pack-offer.mjs";
 import { gatherFacts, roleUnsigned } from "../scripts/self-deploy-gate.mjs";
 import { waitingPair } from "./pair-wait.mjs";
@@ -19,6 +19,63 @@ import { waitingPair } from "./pair-wait.mjs";
 export const PACK_NOTES = "flight-board/pack", SECURITY_NOTES = "flight-board/security"; // where the collector's notes fetch keeps refs/notes/pack and refs/notes/security
 const FULL = /^[0-9a-f]{40}$/;
 const sha256 = (buf) => createHash("sha256").update(buf).digest("hex");
+
+// The files a running session has loaded, or that decide what the session loads: the Stop hook and the first-push hook, and scripts/hooks.mjs, which writes the settings entries (the matcher of the
+// guard, the commands). A session keeps what it loaded, so a pack that changes one of them (or a file one of them imports, at any depth) is only seen after the app is restarted; a pack that changes
+// anything else (the page, the Worker, the collector's other files) needs no restart.
+export const HOOK_ENTRIES = ["gate/stop.mjs", "gate/first-push.mjs", "scripts/hooks.mjs"];
+const IMPORT = /(?:\bfrom\s*|\bimport\s*\(?\s*)["'](\.{1,2}\/[^"']+)["']/g;
+// { files, failed }: the files reachable from the entries at `rev`, and whether git failed to say for any of them. A file that is not there at that revision is skipped (a new or removed file shows in the
+// diff itself); a file that IS there (ls-tree says so) but cannot be read is a failure, not an absence.
+export function hookFilesAt(git, rev) {
+  const files = new Set(), todo = [...HOOK_ENTRIES];
+  let failed = false;
+  while (todo.length) {
+    const f = todo.pop();
+    if (files.has(f)) continue;
+    files.add(f);
+    const there = git(["ls-tree", "--name-only", rev, "--", f]);
+    if (there === null) { failed = true; continue; }
+    if (there === "") continue;
+    const text = git(["show", `${rev}:${f}`]);
+    if (text === null) { failed = true; continue; }
+    for (const m of text.matchAll(IMPORT)) todo.push(posix.normalize(posix.join(posix.dirname(f), m[1])));
+  }
+  return { files, failed };
+}
+
+// The commit the hooks run NOW: the 40-hex folder in the Stop and first-push commands of ~/.claude/settings.json (hooks.mjs writes `<install root>/<sha>/gate/stop.mjs`). null when the file cannot be read, has no such
+// command, or the two commands name different commits: the caller then asks for the restart.
+export function hooksPinNow(home) {
+  try {
+    const settings = JSON.parse(readFileSync(join(home, ".claude", "settings.json"), "utf8"));
+    const pins = { stop: new Set(), push: new Set() };
+    for (const entries of Object.values(settings?.hooks ?? {})) for (const e of [].concat(entries ?? [])) for (const h of e?.hooks ?? []) {
+      const m = /([0-9a-f]{40})\/gate\/(stop|first-push)\.mjs/.exec(String(h?.command ?? ""));
+      if (m) pins[m[2] === "stop" ? "stop" : "push"].add(m[1]);
+    }
+    if (pins.stop.size !== 1 || pins.push.size !== 1) return null;
+    const a = [...pins.stop][0], b = [...pins.push][0];
+    return a === b ? a : null;
+  } catch { return null; }
+}
+
+// Does installing the pack up to `pin` need the app restarted? `base` is the commit the hooks run now (hooksPinNow), so a hooks step the owner skipped is counted. true when a hook file changed between base and
+// pin, and also when base is unknown, when git cannot say (the diff, or any hook file at either end), and when the hooks' own writer changed: asking for a restart that is not needed is harmless, a guard
+// that silently is not loaded is not.
+export function restartNeeded(git, base, pin) {
+  if (!FULL.test(String(base ?? ""))) return true;
+  const from = base;
+  const diff = git(["diff", "--name-only", `${from}..${pin}`]);
+  if (diff === null) return true;
+  const changed = new Set(diff.split("\n").filter(Boolean));
+  for (const rev of [from, pin]) {
+    const { files, failed } = hookFilesAt(git, rev);
+    if (failed) return true;
+    for (const f of files) if (changed.has(f)) return true;
+  }
+  return false;
+}
 
 // The text of the pack note on `pin`: "" when it has none, null when git itself failed (a failure to read is never a withdrawal and never a sign: nothing is offered and no ask is called off on it).
 // `git notes show` fails the same way for "no note" and for a broken repository, so the notes of the ref are listed first (that exits 0 with no lines when there are none).
@@ -92,34 +149,40 @@ export function rangeSecure({ git, from, to }) {
 }
 
 // What to do now: { act: "offer", offer } | { act: "withdraw", withdraw } | { act: "none", why }. `git(args)` returns trimmed stdout or null on a failure; the folder is the owner's pack folder as a ~ path.
-export function packOfferPlan({ folder, folderShown, git }) {
+export function packOfferPlan({ folder, folderShown, git, hooksPin = null }) {
+  let readFailed = false;
   // An older pack that never ran can hold an open ask: its sign withdrawn, or a file changed after the sign, calls that ask off whatever the newest pack is doing.
   const waiting0 = waitingPair(folder);
   const withdraws = [];
   const ranMax = ranPacks(folder)[0] ?? 0;
+  const calledOff = readCalledOff(folder);
   for (const p of unrunPacks(folder)) {
     if (waiting0 && p.n === waiting0.n) continue;
-    if (p.n < ranMax) continue; // a pack below the one installed can never be offered again, and its ask is already called off: nothing is posted for it every minute (Checker 2 F12)
+    if (p.n < ranMax) { // a pack below the one installed can never be offered again; its open ask (if a newer pack was installed by hand, nothing called it off) is called off ONCE, then not posted every minute (Checker 2 F12, F14)
+      if (!calledOff.has(`pc${p.n}:${p.sha}`)) withdraws.push({ kind: "withdraw", pack: `pc${p.n}`, pin: p.sha, why: "replaced" });
+      continue;
+    }
     const note = readNote(git, p.sha);
-    if (note === null) continue; // git failed: neither a sign nor a withdrawal
+    if (note === null) { readFailed = true; continue; } // the read failed (no note was seen at all): nothing is decided on it, and a read that keeps failing wakes someone
     const st = signOf(note, `pc${p.n}`, p.sha);
     if (st.state === "withdrawn") withdraws.push({ kind: "withdraw", pack: `pc${p.n}`, pin: p.sha });
     else if (st.state === "safe" && Object.entries(packHashes(folder, `pc${p.n}`)).some(([k, v]) => v !== st.sign[k])) withdraws.push({ kind: "withdraw", pack: `pc${p.n}`, pin: p.sha, why: "changed" });
   }
-  const plan = newestPlan({ folder, folderShown, git });
+  const plan = { ...newestPlan({ folder, folderShown, git, hooksPin }) };
+  if (readFailed) plan.readFailed = true;
   if (!withdraws.length) return plan;
   // With nothing else to do the first withdrawal is the act itself; the others ride along and are posted before it.
   return plan.act === "none" ? { act: "withdraw", withdraw: withdraws[0], withdraws: withdraws.slice(1), why: `${withdraws[0].pack} is withdrawn or changed after its sign` } : { ...plan, withdraws };
 }
 
-function newestPlan({ folder, folderShown, git }) {
+function newestPlan({ folder, folderShown, git, hooksPin }) {
   const none = (why) => ({ act: "none", why });
   const waiting = waitingPair(folder);
   if (!waiting) return none("no pack waits for the install");
   const pack = `pc${waiting.n}`, pin = waiting.sha, installed = installedPin(folder);
   if (!installed) return none("no pack has been installed here yet: the first install is by hand");
   const note = readNote(git, pin);
-  if (note === null) return none("git could not read the pack's note: nothing is offered and nothing is called off");
+  if (note === null) return { ...none("git could not read the pack's note: nothing is offered and nothing is called off"), readFailed: true };
   const s = signOf(note, pack, pin);
   if (s.state === "withdrawn") return { act: "withdraw", withdraw: { kind: "withdraw", pack, pin } };
   if (s.state !== "safe") return none(`${pack} is not signed by Security yet`);
@@ -136,18 +199,40 @@ function newestPlan({ folder, folderShown, git }) {
   const subjects = (git(["log", "--format=%s", `${sign.from}..${pin}`]) ?? "").split("\n").filter(Boolean);
   const cards = cardNumbers(subjects);
   if (!cards.length) return none("the commits name no #C number (nothing to install by a card)");
-  const offer = { kind: "offer", folder: folderShown, installed, cards, kept: ranPacks(folder).filter((k) => k < waiting.n), pack, pin, from: sign.from, deploy: sign.deploy, tree: sign.tree, run: sign.run, steps: sign.steps, hooks: sign.hooks, land: sign.land, probes: sign.probes };
+  const offer = { kind: "offer", folder: folderShown, installed, cards, kept: ranPacks(folder).filter((k) => k < waiting.n), pack, pin, from: sign.from, deploy: sign.deploy, tree: sign.tree, run: sign.run, steps: sign.steps, hooks: sign.hooks, land: sign.land, probes: sign.probes, restart: restartNeeded(git, hooksPin, pin) };
   const bad = packOfferRefusal(offer, { on: true });
   return bad ? none(`the offer would be refused: ${bad.rule}`) : { act: "offer", offer };
 }
 
+// The older packs whose open ask was called off because a newer pack was installed by hand (why "replaced"): kept in the pack folder so it is posted once, not every run.
+export const CALLED_OFF_FILE = "pack-called-off.json";
+export const readCalledOff = (folder) => { try { const l = JSON.parse(readFileSync(join(folder, CALLED_OFF_FILE), "utf8")); return new Set(Array.isArray(l) ? l.filter((x) => typeof x === "string").slice(-200) : []); } catch { return new Set(); } };
+export function recordCalledOff(folder, w) {
+  try { const l = [...readCalledOff(folder), `${w.pack}:${w.pin}`]; writeFileSync(join(folder, CALLED_OFF_FILE), JSON.stringify([...new Set(l)].slice(-200)), { mode: 0o600 }); } catch { /* it is posted again next run */ }
+}
+
+// A read that fails (git or the notes fetch down: no note was seen at all) decides nothing, so it is tried again on every run; one that keeps failing for READ_FAIL_WAKE_MS wakes Boardsmith
+// (pseudo-card pack-read-<pack>), so a pack is never silently stuck. The first failure's time is kept in the pack folder and removed at the first good read.
+export const READ_FAIL_WAKE_MS = 30 * 60e3, READ_FAIL_FILE = "pack-read-failed.json";
+export function trackReadFailure(folder, failed, now = Date.now()) {
+  const f = join(folder, READ_FAIL_FILE);
+  try {
+    if (!failed) { rmSync(f, { force: true }); return; }
+    if (!existsSync(f)) writeFileSync(f, JSON.stringify({ since: now }), { mode: 0o600 });
+  } catch { /* the folder cannot be written: the wake then never comes, the offer stays off */ }
+}
+export function readFailedLong(folder, now = Date.now()) {
+  try { const since = JSON.parse(readFileSync(join(folder, READ_FAIL_FILE), "utf8"))?.since; return Number.isFinite(since) && now - since >= READ_FAIL_WAKE_MS; } catch { return false; }
+}
+
 // The waiting pack Security has not signed (no sign, or a withdrawn one): { pack } to wake Security for, else null. With the setting off, or no pack waiting, or no installed pack, null.
-export function packUnsigned({ folder, repoPath, setting, git: gitImpl }) {
+export function packUnsigned({ folder, repoPath, setting, git: gitImpl, now = Date.now() }) {
   if (!setting || typeof folder !== "string" || !folder || typeof repoPath !== "string" || !repoPath) return null;
   const waiting = waitingPair(folder);
   if (!waiting || !installedPin(folder)) return null;
   const git = gitImpl ?? ((args) => { try { return execFileSync("git", ["-C", repoPath, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 8000 }).trim(); } catch { return null; } });
   const pack = `pc${waiting.n}`;
+  if (readFailedLong(folder, now)) return { pack, unreadable: true }; // reads have failed for a long while: Boardsmith is woken to see why, Security is not
   const note = readNote(git, waiting.sha);
   if (note === null) return null; // git failed: Security is not woken for what might be signed
   const s = signOf(note, pack, waiting.sha);
@@ -156,19 +241,21 @@ export function packUnsigned({ folder, repoPath, setting, git: gitImpl }) {
 }
 
 // The job: plan, then post. `post(path, body)` is probeFetch's POST. A refusal because the setting is off is quiet (it is the default); every other refusal is logged by its rule.
-export async function packOfferJob({ folder, repoPath, home, post, log = () => {}, git: gitImpl }) {
+export async function packOfferJob({ folder, repoPath, home, post, log = () => {}, git: gitImpl, now = Date.now() }) {
   if (typeof folder !== "string" || !folder || typeof repoPath !== "string" || !repoPath) return { act: "none", why: "no pack folder or repository set" };
   const git = gitImpl ?? ((args) => { try { return execFileSync("git", ["-C", repoPath, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 8000 }).trim(); } catch { return null; } });
   const shown = home && folder.startsWith(`${home}/`) ? `~${folder.slice(home.length)}` : folder;
-  const plan = packOfferPlan({ folder, folderShown: shown, git });
+  const plan = packOfferPlan({ folder, folderShown: shown, git, hooksPin: home ? hooksPinNow(home) : null });
+  trackReadFailure(folder, !!plan.readFailed, now);
+  if (plan.readFailed) log("pack offer: a note could not be read; nothing is decided on it, tried again next run");
   for (const w of plan.withdraws ?? []) {
-    try { const wr = await post("/api/probe/pack-offer", w); if (!wr.ok) log(`pack offer: withdraw of ${w.pack} refused (${wr.status})`); } catch (e) { log(`pack offer: withdraw of ${w.pack} not posted: ${e?.message ?? e}`); }
+    try { const wr = await post("/api/probe/pack-offer", w); if (!wr.ok) log(`pack offer: withdraw of ${w.pack} refused (${wr.status})`); else if (w.why === "replaced") recordCalledOff(folder, w); } catch (e) { log(`pack offer: withdraw of ${w.pack} not posted: ${e?.message ?? e}`); }
   }
   if (plan.act === "none") return plan;
   if (plan.why) log(`pack offer: ${plan.why}`);
   const body = plan.act === "offer" ? plan.offer : plan.withdraw;
   const r = await post("/api/probe/pack-offer", body);
-  if (r.ok) return { act: plan.act, posted: true };
+  if (r.ok) { if (body.why === "replaced") recordCalledOff(folder, body); return { act: plan.act, posted: true }; }
   let rule = "";
   try { rule = String((await r.json())?.refused?.rule ?? ""); } catch { /* no body */ }
   if (rule !== "pack-offer-off") log(`pack offer: ${plan.act} refused (${r.status}${rule ? ` ${rule.replace(/[^a-z-]/g, "")}` : ""})`);
