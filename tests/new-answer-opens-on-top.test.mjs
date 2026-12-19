@@ -1,0 +1,133 @@
+// #C1471 (the owner, #T2338: he is missing answers): when Manager's answer arrives in a thread of his, the thread opens, whatever fold it had (it folds each time he posts in it), and goes to the top of
+// "Your queue", above the asks, newest answer first. It leaves the top once he folds it, replies, acks or closes it. A second answer opens it again. And while he is typing in a box, or has a draft in one,
+// an answer anywhere moves nothing: no thread opens, shuts or changes place, and the page does not scroll. Run in Chrome as the owner sees it (tests/helpers/real-browser.mjs; the same fictional data stand-in
+// as tests/real-browser-board.test.mjs), at laptop and phone width. No Chrome, Chromium or Edge: it says so and skips (BOARD_REQUIRE_BROWSER=1 makes that a failure).
+import test, { describe, before, after } from "node:test";
+import assert from "node:assert/strict";
+import { findBrowser, startBrowser } from "./helpers/real-browser.mjs";
+
+const binary = findBrowser();
+if (!binary && process.env.BOARD_REQUIRE_BROWSER) throw new Error("BOARD_REQUIRE_BROWSER is set but no Chrome, Chromium or Edge was found (BOARD_TEST_BROWSER names one)");
+const SKIP = binary ? false : "no Chrome, Chromium or Edge found: the real-browser test of new answers did not run (BOARD_TEST_BROWSER names a binary)";
+
+const NOW = Date.now();
+const ago = (s) => NOW - s * 1000;
+const threads = [{ id: "t-100", num: 2341, title: "first thread" }, { id: "t-200", num: 2342, title: "second thread" }, { id: "t-300", num: 2343, title: "third thread" }];
+// Each thread ends on the owner's own word, so it waits on the team: it is not in Needs you until an answer arrives.
+const base = [
+  ...threads.map((t, i) => ({ id: `o${i}`, thread: t.id, from: "Owner", text: `my question ${t.title}`, at: ago(60) })),
+];
+const ask = { id: "t900", kind: "action", since: ago(5), text: "An ask of his own", from: "Manager", steps: ["Open the board"] };
+const seed = { threads, messages: base, waiting: [ask] };
+
+// What the owner sees at the top of Needs you: each row's data-id in the order drawn, and each one's fold.
+const order = (page) => page.eval(`[...document.querySelectorAll("#waiting > details[data-id]")].map(d=>d.dataset.id)`);
+const isOpen = (page, id) => page.eval(`(()=>{const d=document.querySelector('#waiting details[data-id="${id}"]');return d?d.open:null})()`);
+const answer = (n, thread, at, text = `answer ${n}`) => ({ id: `a${n}`, thread, from: "Manager", text, at });
+const feedMessages = (page, list) => page.feed("messages", [...base, ...list]);
+const askAt = async (page) => (await order(page)).indexOf("t900");
+
+describe("a new answer in a thread of his", { skip: SKIP, timeout: 180000 }, () => {
+  let browser;
+  before(async () => { browser = await startBrowser({ binary }); });
+  after(async () => { await browser?.close(); });
+
+  for (const [name, width, height] of [["laptop", 1280, 900], ["phone", 390, 844]]) {
+    test(`${name} width: it opens and goes first, newest first, leaves when he folds, replies or acks; a second answer opens it again`, async () => {
+      const page = await browser.open({ width, height, seed });
+      await page.waitFor(`document.querySelector('#waiting details[data-id="t900"]')`, "the first draw");
+      assert.deepEqual((await order(page)).filter((id) => id.startsWith("th-")), [], "no thread waits on him yet");
+
+      // 1. he posts in the thread (it folds, as it does when he sends), and the answer arrives: open, and above the ask.
+      await page.eval(`markSending("t-100")`);
+      const a1 = Date.now() + 50;
+      await feedMessages(page, [answer(1, "t-100", a1)]);
+      await page.waitFor(`document.querySelector('#waiting details[data-id="th-t-100"]')`, "the answer's thread in Needs you");
+      assert.equal(await isOpen(page, "th-t-100"), true, "the answer opens the thread he had folded");
+      const o1 = await order(page);
+      assert.equal(o1[0], "th-t-100", "and it is first");
+      assert.ok(o1.indexOf("th-t-100") < o1.indexOf("t900"), "above his ask");
+
+      // 2. he folds it: it stays folded through redraws, and it leaves the top.
+      await page.click(`#waiting details[data-id="th-t-100"] > summary`);
+      await page.waitFor(`document.querySelector('#waiting details[data-id="th-t-100"]').open === false`, "the fold");
+      await page.feed("waiting", [{ ...ask, text: "An ask of his own, edited" }]);
+      await page.waitFor(`document.body.innerText.includes("edited")`, "a redraw");
+      await new Promise((r) => setTimeout(r, 150));
+      assert.equal(await isOpen(page, "th-t-100"), false, "folded by him, it stays folded through a redraw");
+      assert.ok((await order(page)).indexOf("th-t-100") > (await askAt(page)), "and it has left the top, below his ask");
+
+      // 3. a second answer opens it again, first.
+      const a2 = Date.now() + 100;
+      await feedMessages(page, [answer(1, "t-100", a1), answer(2, "t-100", a2)]);
+      await page.waitFor(`document.querySelector('#waiting details[data-id="th-t-100"]').open === true`, "the second answer to open it");
+      assert.equal((await order(page))[0], "th-t-100", "first again");
+
+      // 4. two answered threads: the newer answer first.
+      const a3 = Date.now() + 200, a4 = Date.now() + 300;
+      await feedMessages(page, [answer(1, "t-100", a1), answer(2, "t-100", a2), answer(3, "t-200", a3), answer(4, "t-300", a4)]);
+      await page.waitFor(`document.querySelector('#waiting details[data-id="th-t-300"]')&&document.querySelector('#waiting details[data-id="th-t-200"]')`, "both threads");
+      assert.deepEqual((await order(page)).slice(0, 3), ["th-t-300", "th-t-200", "th-t-100"], "the newest answer first");
+      assert.ok((await order(page)).indexOf("th-t-100") < (await askAt(page)), "all above his ask");
+      for (const id of ["th-t-100", "th-t-200", "th-t-300"]) assert.equal(await isOpen(page, id), true, `${id} is open`);
+
+      // 5. he replies in one (the send reads it): it leaves the top; the others stay.
+      await page.eval(`markSending("t-300")`);
+      await new Promise((r) => setTimeout(r, 200));
+      await page.feed("waiting", [{ ...ask, text: "An ask of his own, edited again" }]);
+      await page.waitFor(`document.body.innerText.includes("edited again")`, "a redraw");
+      const o5 = await order(page);
+      assert.deepEqual(o5.slice(0, 2), ["th-t-200", "th-t-100"], "the two still unread stay first");
+      assert.ok(o5.indexOf("th-t-300") > (await askAt(page)), "the one he replied in has left the top");
+
+      // 6. an ask of his with a new answer in its own thread follows the same rules: first, and still counted in his queue.
+      await feedMessages(page, [answer(1, "t-100", a1), answer(2, "t-100", a2), answer(3, "t-200", a3), answer(4, "t-300", a4), answer(5, "t900", Date.now() + 400)]);
+      await page.waitFor(`(()=>{const d=document.querySelector('#waiting > details[data-id]');return d&&d.dataset.id==="t900"})()`, "the ask with an answer to go first");
+      assert.equal((await order(page))[0], "t900", "an ask with a new answer in its thread goes first");
+      assert.match(await page.eval(`(document.getElementById("queue-h")||{}).innerText||""`), /1 to do/, "his queue still counts it");
+
+      assert.deepEqual(page.problems, [], "the page logged no errors");
+      await page.close();
+    });
+
+    test(`${name} width: while he types, or has a draft, an answer anywhere moves nothing; it moves once he is done`, async () => {
+      const page = await browser.open({ width, height, seed });
+      await page.waitFor(`document.querySelector('#waiting details[data-id="t900"]')`, "the first draw");
+      await page.eval(`markSending("t-100");markSending("t-200");markSending("t-300")`);
+      const a1 = Date.now() + 50, a2 = Date.now() + 100;
+      await feedMessages(page, [answer(1, "t-100", a1), answer(2, "t-200", a2)]);
+      await page.waitFor(`document.querySelector('#waiting details[data-id="th-t-100"]')&&document.querySelector('#waiting details[data-id="th-t-200"]')`, "both answers");
+      assert.deepEqual((await order(page)).slice(0, 2), ["th-t-200", "th-t-100"]);
+      // He has shut his own ask.
+      await page.click(`#waiting details[data-id="t900"] > summary`);
+      await page.waitFor(`document.querySelector('#waiting details[data-id="t900"]').open === false`, "his ask to shut");
+      await page.waitFor(`folds.get("t900") === false`, "the page to take his fold");
+
+      // He starts writing in the first thread, and has not sent it.
+      await page.eval(`(()=>{const x=document.querySelector('#waiting details[data-id="th-t-100"] textarea');x.focus();x.value="half a reply";x.dispatchEvent(new Event("input",{bubbles:true}))})()`);
+      const before = await order(page), y = await page.eval(`window.scrollTo(0, 40), window.scrollY`);
+      const opens = await page.eval(`[...document.querySelectorAll("#waiting > details[data-id]")].map(d=>d.open)`);
+
+      // An answer arrives in a thread of his that is not on top: nothing moves, nothing opens, the page does not scroll, his words stay.
+      // (The board already waits while he types; once he has paused longer than that, it draws with his draft kept, and that is the draw this checks.)
+      await page.feed("waiting", [{ ...ask, text: "An ask of his own, edited while he writes" }]);
+      await feedMessages(page, [answer(1, "t-100", a1), answer(2, "t-200", a2), answer(3, "t-300", Date.now() + 150), answer(4, "t900", Date.now() + 170)]);
+      await page.waitFor(`document.body.innerText.includes("edited while he writes")&&threadOf("t-300").some(m=>m.text==="answer 3")&&threadOf("t900").some(m=>m.text==="answer 4")`, "the draw that carries the third answer", 8000);
+      assert.deepEqual((await order(page)).filter((id) => before.includes(id)), before, "no row changed place");
+      assert.ok((await order(page)).indexOf("th-t-300") > (await askAt(page)), "the new answer waits below, out of the way");
+      assert.deepEqual((await page.eval(`[...document.querySelectorAll("#waiting > details[data-id]")].map(d=>d.open)`)).slice(0, opens.length), opens, "no row opened or shut");
+      assert.equal(await page.eval(`window.scrollY`), y, "the page did not move");
+      assert.equal(await page.eval(`document.querySelector('#waiting details[data-id="th-t-100"] textarea').value`), "half a reply", "his words are still there");
+      assert.notEqual(await isOpen(page, "th-t-300"), true, "the third thread is not opened under him");
+
+      // He sends it (read) / empties the box and leaves it: the answer takes its place.
+      await page.eval(`(()=>{const x=document.querySelector('#waiting details[data-id="th-t-100"] textarea');x.value="";x.dispatchEvent(new Event("input",{bubbles:true}));x.blur()})()`);
+      await page.waitFor(`document.querySelector('#waiting details[data-id="th-t-300"]')&&document.querySelector('#waiting details[data-id="th-t-300"]').open===true`, "the answer to open once he is done");
+      assert.deepEqual((await order(page)).slice(0, 2), ["t900", "th-t-300"], "and go first, newest first (his shut ask included: the answer was not read while he wrote)");
+      assert.equal(await isOpen(page, "t900"), true, "his shut ask opens for its answer");
+
+      assert.deepEqual(page.problems, [], "the page logged no errors");
+      await page.close();
+    });
+  }
+});

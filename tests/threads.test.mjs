@@ -321,7 +321,8 @@ test("Send takes the text out of the box at once (no kept draft, no double send)
 
 test("Needs you: the open asks, then the threads Manager answered; empty, it says so", () => {
   const html = renderWaitingHtml([{ id: "w1", kind: "action", text: "Click it", since: T }], { messages: [msg("t-9", "Owner", "Can you check?", T), msg("t-9", "Manager", "Checked: fine.", T + 1)] });
-  assert.ok(html.indexOf("Click it") > -1 && html.indexOf("Click it") < html.indexOf("Can you check?"), html);
+  // #C1471: the answer is new to this browser (written after it first opened the board), so its thread comes first, above the ask.
+  assert.ok(html.indexOf("Click it") > -1 && html.indexOf("Can you check?") > -1 && html.indexOf("Can you check?") < html.indexOf("Click it"), html);
   assert.match(renderWaitingHtml([], { messages: [msg("t-9", "Owner", "Can you check?", T), msg("t-9", "Manager", "Checked: fine.", T + 1)] }), /Can you check\?/);
   assert.match(renderWaitingHtml([]), /Nothing needs you\./);
   assert.doesNotMatch(renderWaitingHtml([], { messages: [msg("t-9", "Owner", "Waiting", T)] }), /Waiting/, "the owner's own last word waits on Manager, not here");

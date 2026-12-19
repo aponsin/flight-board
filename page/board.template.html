@@ -983,18 +983,20 @@ function youItems(now,q){const s=threadSets(now,q),
 // back): the questions (decisions, answers, sessions) come first, in the order asked; the clicks and installs (kind action) follow
 // under a "Your queue" line, numbered in the order he should do them (oldest first, as asked). qn is the number on the ask's label.
 const isClick=w=>w&&w.kind==="action";
-function queueHtml(asks,item){const qs=asks.filter(w=>!isClick(w)),all=asks.filter(isClick);
+function queueHtml(asks,item,movedUp=0){const qs=asks.filter(w=>!isClick(w)),all=asks.filter(isClick);
   // #C1409 (Checker 2's F1): a called-off click is owed by no one, so it is neither counted nor numbered in his queue; it is listed after it, as it is.
   const acts=all.filter(w=>!w.outdated),off=all.filter(w=>w.outdated);
   // A queue of one is just "1 to do" with no number (Designer); from two, the order is the point.
   const many=acts.length>1;
-  return qs.map(w=>item(w)).join("")+(acts.length?`<div class="queue-h" id="queue-h">Your queue · ${acts.length} to do${many?", in this order":""}</div>`+acts.map((w,i)=>item(w,many?i+1:null)).join(""):"")+off.map(w=>item(w)).join("")}
+  // #C1471: a click that went to the top with a new reply is still in his queue, so the line counts it (it is listed above, with no number).
+  const total=acts.length+movedUp;
+  return qs.map(w=>item(w)).join("")+(acts.length||movedUp?`<div class="queue-h" id="queue-h">Your queue · ${total} to do${total>1?", in this order":""}</div>`+acts.map((w,i)=>item(w,many?i+1:null)).join(""):"")+off.map(w=>item(w)).join("")}
 // #C1409: a called-off (outdated) ask stays listed until the owner closes it, but is no longer owed by him: no count, no red pill.
 const owedAsks=l=>l.filter(w=>!w.outdated);
 function youCount(now,q){const y=youItems(now,q);return owedAsks(y.asks).length+y.answered.length}
 function renderWaiting(){
   const q=qOf("you"),t=Date.now(),{asks,answered:ans}=youItems(t,q);
-  const el=$("waiting"),answeredRows=ans.map(id=>threadRow(id,t)).join("");
+  const el=$("waiting");
   if(!asks.length&&!ans.length){el.innerHTML=isOn(q)?NO_MATCH:'<div class="empty">Nothing needs you.</div>';return}
   const open=new Set([...el.querySelectorAll("details[open]")].map(d=>d.dataset.id));
   // Keep what the owner is typing: a live update re-draws the list, which would otherwise wipe the note boxes.
@@ -1003,7 +1005,12 @@ function renderWaiting(){
   queueMicrotask(()=>{Object.entries(drafts).forEach(([id,v])=>{const x=document.getElementById(id);if(x){if(x.value!==v)x.value=v;fitBox(x)}});if(focusId){const x=document.getElementById(focusId);if(x&&document.activeElement!==x){x.focus();x.selectionStart=x.selectionEnd=x.value.length}}});
   const item=(w,qn=null)=>askHtml(w,open,w.since,"",qn);
   const y=window.scrollY;
-  patchHtml(el,queueHtml(asks,item)+answeredRows);
+  // #C1471 (the owner, #T2338: "when a new answer comes into a thread, make that thread be on top of the list and open by default"): the threads and asks with a reply he has not read come first, above
+  // the asks, newest reply first. One leaves the top once he has folded it, replied in it, acked it or closed it (each marks it read). While he is typing in a box (or has a draft), nothing moves.
+  const fresh=freshFirst(asks,ans);
+  const top=fresh.map(f=>f.ask?item(f.ask):threadRow(f.id,t)).join(""),topAsks=new Set(fresh.filter(f=>f.ask).map(f=>f.ask.id)),topThreads=new Set(fresh.filter(f=>!f.ask).map(f=>f.id));
+  const restAsks=asks.filter(w=>!topAsks.has(w.id)),answeredRows=ans.filter(id=>!topThreads.has(id)).map(id=>threadRow(id,t)).join("");
+  patchHtml(el,top+queueHtml(restAsks,item,asks.filter(w=>topAsks.has(w.id)&&isClick(w)&&!w.outdated).length)+answeredRows);
   restoreFolds(el,open);if(window.scrollY!==y)window.scrollTo(0,y);
   // #C1229: a node the redraw kept already has its listeners; only a new one gets them (else each redraw would add another to every kept row).
   el.querySelectorAll("[data-act]").forEach(b=>{if(b._wired)return;b._wired=true;b.addEventListener("click",onReply)});
@@ -2029,7 +2036,11 @@ function threadsHtml(now){const q=qOf("lead"),r=threadRows(now,q),asks=leadAsks(
 // that moves from one list to another stays as the owner left it (#C241: it folded shut while the owner read it).
 const folds=new Map();
 const foldKey=d=>String(d.dataset.id||"").replace(/^i?th-/,"");
-document.addEventListener("toggle",e=>{const d=e.target;if(d&&d.tagName==="DETAILS"&&d.dataset&&d.dataset.id){folds.set(foldKey(d),d.open);if(!d.open&&d.classList&&d.classList.contains("i-thread"))threadRead(foldKey(d))}},true);
+document.addEventListener("toggle",e=>{const d=e.target;if(d&&d.tagName==="DETAILS"&&d.dataset&&d.dataset.id){const k=foldKey(d),clickedAt=summaryClicked.get(d)||0,byHand=Date.now()-clickedAt<1000;summaryClicked.delete(d);folds.set(k,d.open);
+  // a card's thread marks itself read when folded, as before; #C1471: so does any other row of his queue that he folds by hand (a click or a key on its summary) with a new reply in it, never a fold the page made itself
+  if(!d.open&&(d.classList&&d.classList.contains("i-thread")||byHand&&newReplies(k).length))threadRead(k)}},true);
+const summaryClicked=new WeakMap();
+document.addEventListener("click",e=>{const s=e.target&&e.target.closest?e.target.closest("details[data-id] > summary"):null;if(s&&s.parentNode)summaryClicked.set(s.parentNode,Date.now())},true);
 // #C1266 (the owner: he writes in a card's thread, moves on, and misses the reply): the replies a card's thread holds that he has not read are "new": a pill on the card's
 // title line, and a soft background and a "new" tag on each of them. They stop being new when he collapses the thread (a toggle to closed). Which replies he has read is
 // kept in this browser only (localStorage, per device: the phone and the laptop each keep their own), as one time per thread; a thread never read here starts from the time
@@ -2056,7 +2067,8 @@ try{seenLoad()}catch(e){}
 // the one the owner last left, `folds`), and a follow-up sends as any message does. The state is a class and a dots element put on the row after each draw (applySending), so a row drawn again gets it back.
 const sending=new Map(),SENDING_MAX=10*60e3;
 function markSending(id,now=Date.now()){if(!id)return;sending.set(id,now);folds.set(id,false);
-  document.querySelectorAll("details[data-id]").forEach(d=>{if(foldKey(d)===id&&d.open)d.open=false});applySending(now)}
+  // #C1471: replying, Ack and Close read the thread (its new replies stop being new), so it leaves the top of his queue.
+  if(!String(id).startsWith("b:")&&threadOf(id).length)markThreadSeen(id,now);  document.querySelectorAll("details[data-id]").forEach(d=>{if(foldKey(d)===id&&d.open)d.open=false});applySending(now)}
 // A write that failed (Checker 2's F2): the thread opens again, so its "Not saved" line and the text put back in its box are in sight, and it is not mistaken for sent.
 function clearSending(id,reopen=false){sending.delete(id);
   if(reopen){folds.set(id,true);document.querySelectorAll("details[data-id]").forEach(d=>{if(foldKey(d)===id&&!d.open)d.open=true})}
@@ -2090,8 +2102,24 @@ function applySending(now=Date.now()){if(typeof document.querySelectorAll!=="fun
     // #C1389: an Approve's whole row looks disabled while its answer is on its way.
     const gr=b.dataset&&b.dataset.gpa&&typeof b.closest==="function"?b.closest(".gp-row"):null;
     if(gr&&gr.classList.contains("pending")!==on)gr.classList.toggle("pending",on)})}
+// #C1471: a reply that counts as new (countsNew) in a thread of his opens it, whatever fold was remembered before the reply (markSending folds a thread each time he posts, so the answer to his own message
+// always landed in a shut one). Once opened for a reply it is his again: a fold after the reply stays until the NEXT new reply. While he is typing in a box or has a draft, nothing opens or moves: the
+// reply shows its "new" mark, and the open and the move come on the first draw after he has sent or left the box (freshDeferred; the focus leaving a box draws again).
+const freshOpened=new Map(),freshAt=id=>newReplies(id).reduce((a,m)=>Math.max(a,m.at),0);
+let freshDeferred=false,topKeys=[];
+function busyNow(){try{const a=document.activeElement;if(a&&a.tagName==="TEXTAREA"&&/^t?note-/.test(a.id||""))return true;
+  return [...document.querySelectorAll("textarea[id^='note-'],textarea[id^='tnote-']")].some(x=>x.value&&x.value.trim())}catch(e){return false}}
+function openFresh(el){const rows=[...el.querySelectorAll("details[data-id]")].filter(d=>freshAt(foldKey(d))>(freshOpened.get(foldKey(d))||0));
+  if(!rows.length)return;
+  if(busyNow()){freshDeferred=true;return}
+  rows.forEach(d=>{const k=foldKey(d);freshOpened.set(k,freshAt(k));folds.set(k,true)})}
+// The asks and answered threads of Needs you that have an unread new reply, newest reply first, as [{ask}|{id}]. While he is busy in a box, the ones that were on top stay as they were (nothing moves under him).
+function freshFirst(asks,ans){const all=[...asks.map(w=>({ask:w,id:w.id,at:freshAt(w.id)})),...ans.map(id=>({id,at:freshAt(id)}))].filter(f=>f.at>0),key=f=>(f.ask?"a:":"t:")+f.id;
+  if(busyNow()){freshDeferred=true;const keep=topKeys.map(k=>all.find(f=>key(f)===k)).filter(Boolean);return keep}
+  const list=all.sort((a,b)=>b.at-a.at);topKeys=list.map(key);return list}
+document.addEventListener("focusout",()=>{if(freshDeferred&&typeof setTimeout==="function")setTimeout(()=>{if(!busyNow()){freshDeferred=false;try{renderSoon()}catch(e){}}},0)});
 // After a part is drawn again: each fold as the owner last left it, else as it was in that part (open: its data-ids).
-function restoreFolds(el,open){el.querySelectorAll("details[data-id]").forEach(d=>{const k=foldKey(d),want=folds.has(k)?folds.get(k):open.has(d.dataset.id)||!!(d.hasAttribute&&d.hasAttribute("data-open"));if(want!==d.open)d.open=want})}
+function restoreFolds(el,open){if(el&&el.id==="waiting")openFresh(el);el.querySelectorAll("details[data-id]").forEach(d=>{const k=foldKey(d),want=folds.has(k)?folds.get(k):open.has(d.dataset.id)||!!(d.hasAttribute&&d.hasAttribute("data-open"));if(want!==d.open)d.open=want})}
 // #C1229: draws html into el, but leaves alone every top-level node whose html is what it drew last time, so a redraw never touches a row that did not
 // change (a selection inside it, and the Copy box beside it, stay). A node's last drawn html is kept on the node itself (_sig), because the live node
 // differs from it as soon as a fold is opened or a note is typed; only a changed, new or surplus node is replaced, added or removed.
