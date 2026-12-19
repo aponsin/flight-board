@@ -1,0 +1,2 @@
+PASS (Checker 2, Quick) #C1472 ask-link-never-dropped, line from 5dba6f1ad159b8e7dc6522b66fe4643b666ea3e8: suite 4066 pass, 0 fail, 1 skipped; mutation 9/10 (M9, an empty or null foreign part, is refused but untested); probed on the real rules and store. INFO: eta_precondition on a type other than Later is still accepted and not shown. Needs a Worker deploy
+signed-by: Checker 2
