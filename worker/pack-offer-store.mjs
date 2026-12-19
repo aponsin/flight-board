@@ -1,0 +1,44 @@
+// #C1474: the one write of the program's own ask (the collector's, over POST /api/probe/pack-offer, probe role only). It can do two things and nothing else: post the install ask of a pack
+// Security signed (an Install Terminal ask asked by "Program"), calling off the program's own earlier install ask in the same write, or call off the open install ask of a pack whose sign was
+// withdrawn. It cannot answer, close or touch any other ask, card or thread. The rules that need only the offer are in pack-offer.mjs; this file reads and writes the store.
+import { createAsk, refuse } from "./board-store.mjs";
+import { packOfferRefusal, installTitle, installCommands, packNumber, PROGRAM } from "./pack-offer.mjs";
+import { KNOBS, knobFrom } from "./knobs.mjs";
+
+const ON = async (db) => {
+  const row = await db.prepare("SELECT value FROM evidence WHERE key = 'knobs'").first();
+  let stored = null;
+  try { stored = row ? JSON.parse(row.value) : null; } catch { /* no setting read: off */ }
+  return knobFrom(stored, "packOfferOn") === 1;
+};
+const OPEN = "asked_by = ? AND type = 'Terminal' AND closed_at IS NULL AND outdated_at IS NULL";
+const titleNum = (t) => Number(/^Install pack pc(\d{1,6}) /.exec(String(t))?.[1] ?? NaN);
+
+// { ok, id?, num?, unchanged?, outdated? } or a refusal (logged like any other, as "Program").
+export async function offerPack(db, now, offer) {
+  const bad = packOfferRefusal(offer, { on: await ON(db) });
+  if (bad) return refuse(db, now, bad, null, PROGRAM);
+  const open = (await db.prepare(`SELECT id, num, title, body, answered_at FROM asks WHERE ${OPEN} ORDER BY num`).bind(PROGRAM).all()).results;
+  if (offer.kind === "withdraw") {
+    // The sign of that pack is withdrawn: its open ask, unanswered, is called off. An ask he has answered is never touched.
+    const mine = open.filter((a) => titleNum(a.title) === packNumber(offer.pack) && !a.answered_at);
+    for (const a of mine) await db.prepare("UPDATE asks SET outdated_at = ?, outdated_by = ?, outdated_reason = ?, replaced_by = NULL WHERE id = ?").bind(now, PROGRAM, "Security withdrew its sign of this pack.", a.id).run();
+    return { ok: true, outdated: mine.map((a) => a.num) };
+  }
+  const commands = installCommands(offer), title = installTitle(offer), n = packNumber(offer.pack);
+  // The same pack twice does nothing; an older pack than one already offered (answered or not) is refused; a pack with the same number but other hashes is refused too.
+  const same = open.find((a) => titleNum(a.title) === n);
+  if (same) {
+    let have = null;
+    try { have = JSON.parse(same.body)?.commands; } catch { /* a body that cannot be read is another pack */ }
+    if (JSON.stringify(have) === JSON.stringify(commands)) return { ok: true, unchanged: true, id: same.id, num: same.num };
+    return refuse(db, now, { rule: "pack-offer-same-number", detail: `pack ${offer.pack} is already offered with other hashes; a pack is replaced only by a higher number` }, null, PROGRAM);
+  }
+  if (open.some((a) => titleNum(a.title) > n)) return refuse(db, now, { rule: "pack-offer-older", detail: `a higher pack than ${offer.pack} is already offered` }, null, PROGRAM);
+  const made = await createAsk(db, now, { type: "Terminal", title, asked_by: PROGRAM, commands });
+  if (!made.ok) return made;
+  // The asks it replaces: the program's own, not yet answered. One ask stays open, so he always has one install that brings everything ready.
+  const old = open.filter((a) => !a.answered_at);
+  for (const a of old) await db.prepare("UPDATE asks SET outdated_at = ?, outdated_by = ?, outdated_reason = ?, replaced_by = ? WHERE id = ?").bind(now, PROGRAM, `Replaced by pack ${offer.pack}, which carries everything this one did.`, made.num, a.id).run();
+  return { ok: true, id: made.id, num: made.num, outdated: old.map((a) => a.num) };
+}

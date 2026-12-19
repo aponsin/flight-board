@@ -4,6 +4,7 @@
 //   GET  /                  the board page (the old-look page from the assets, by a per-response nonce; #C829); GET /board redirects to /
 //   GET  /api/view          the one JSON view (ETag; If-None-Match answers 304 with no body)
 //   POST /api/probe/evidence  { key, value, track? }   role probe only
+//   POST /api/probe/pack-offer  { kind: offer or withdraw, ... }  role probe only (#C1474: the program posts the install ask of a pack Security signed, or calls it off; pack-offer-store.mjs)
 //   POST /api/probe/file      { name, type, data }     role probe only (#C1056: stores a file, returns its id; scripts/put-file.mjs)
 //   POST /api/probe/file-raw         the file's own bytes; content-type a video or sound type, x-file-name its name   role probe only (#C1440: up to 90 MB, for scripts/put-file.mjs)
 //   GET  /api/probe/file/<id>        role probe only (#C1438: one file the owner attached in the last 30 days, for scripts/get-file.mjs)
@@ -25,6 +26,8 @@ import { createCard, updateCard, createAsk, askFromTool, postMessage, answerAsk,
 
 export const PROTOCOLS = ["2025-06-18", "2025-03-26", "2024-11-05"];
 import { viewForTool } from "./view-filter.mjs";
+import { offerPack } from "./pack-offer-store.mjs";
+import { PROGRAM } from "./pack-offer.mjs";
 const obj = (properties, required = []) => ({ type: "object", properties, required, additionalProperties: false });
 const str = { type: "string" };
 
@@ -124,6 +127,8 @@ export function decisionRefusal(door, name, who, args) {
 }
 
 async function callTool(db, now, who, role, name, args, env = {}, door = "access") {
+  // #C1474: "Program" is the name of the asks the program makes itself. No role asks, posts, answers or closes as it, on any door, and no tool takes it as a name.
+  if (who === PROGRAM || args?.asked_by === PROGRAM) return text(await refuse(db, now, { rule: "reserved-name", detail: `${PROGRAM} is the program's own name; no role may write as it` }, args?.card_id ?? args?.thread_id ?? null, String(who).slice(0, 40)));
   const hold = decisionRefusal(door, name, who, args);
   if (hold) return text(await refuse(db, now, hold, args?.thread_id ?? args?.card_id, who));
   // #C1324: Manager's own door never posts an agent's note on a card thread the owner has not written in (send_message is the way to an agent).
@@ -505,6 +510,14 @@ export default {
       let b;
       try { b = await request.json(); } catch { return json(400, { error: "not JSON" }); }
       const r = await recordBuildStart(env.DB, now, b?.id);
+      return json(r.ok ? 200 : 422, r);
+    }
+    // #C1474: the program's own ask. Probe only (the collector's credential); no MCP tool reaches it, and the name it asks as is reserved (callTool).
+    if (url.pathname === "/api/probe/pack-offer" && request.method === "POST") {
+      if (auth.role !== "probe") return bare(403);
+      let b;
+      try { b = await request.json(); } catch { return json(400, { error: "not JSON" }); }
+      const r = await offerPack(env.DB, now, b);
       return json(r.ok ? 200 : 422, r);
     }
     // A day's runner and automation minutes and Actions cost (#C726 C3), probe only: the usage collection's rows.

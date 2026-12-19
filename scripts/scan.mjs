@@ -34,7 +34,7 @@ export const neverCommit = (path) => NEVER_COMMIT.includes(String(path).split("/
 // 40 characters (an abbreviated id as `git log` prints 12, up to the full 40) that holds at least one letter a-f and stands alone (no letter or digit touches it; a
 // full stop after it, as at the end of a sentence, is fine). Every other rule reads the line as it was. Not skipped: a bare digit run (it holds no letter a-f), a phone in any written shape, and a token shorter than 12
 // or longer than 40 (a longer one is not a commit id).
-const HEX_ID = /(?<![A-Za-z0-9])(?=[0-9a-f]*[a-f])[0-9a-f]{12,40}(?![A-Za-z0-9])/g;
+const HEX_ID = /(?<![A-Za-z0-9])(?=[0-9a-f]*[a-f])[0-9a-f]{12,40}(?![A-Za-z0-9])|(?<![A-Za-z0-9])(?=[0-9a-f]*[a-f])[0-9a-f]{64}(?![A-Za-z0-9])/g;
 export const withoutCommitIds = (line) => String(line).replace(HEX_ID, " ");
 const PHONE = new Set(["a phone number"]);
 
