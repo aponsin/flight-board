@@ -32,7 +32,11 @@ export function tileOf(r) {
 // #C1475 (the owner, #T2340: "why aren't things landing?"): a board card that is on main and waits for its pack, or for his install, is at the Pack tile, or the Install tile, of the strip: Land is
 // done, Pack is yellow "Queued" while no pack is cut, and once it is cut Pack is done and Install is the green stripes. The reading's `phase` stays as it is, "ship" (the dispatch, "who is on what" and the
 // slow clock read it); only the tiles move. Only a card that waits: a card a session or CI is working on (Release's ship run) keeps its blinking Land tile.
-export function tilePhase(r) { return r && r.state === "waiting" && (r.wait === "pack" || r.wait === "install") && (r.phase === "ship" || r.phase === "pack" || r.phase === "install") ? r.wait : r?.phase; }
+export function tilePhase(r) {
+  const here = r && r.state === "waiting" && (r.phase === "ship" || r.phase === "pack" || r.phase === "install");
+  // #C1478: a landed board card with an open ask waits with wait "ask", and `after` is the wait it would have without it (pack or install): its tile is that one's, and the ask's red stays on it.
+  return here && (r.wait === "pack" || r.wait === "install") ? r.wait : here && r.wait === "ask" && (r.after === "pack" || r.after === "install") ? r.after : r?.phase;
+}
 export function tileAt(r, phase) {
   if (r?.state === "done") return "done";
   const p = tilePhase(r), here = STRIP.indexOf(p), at = STRIP.indexOf(phase);
@@ -155,6 +159,8 @@ export function reading(card, evidence, claims, agents, config, now, ctx = {}) {
     const w = wait ? wait.kind : null, who = withOf(card, e, phase, w, state, claims, config);
     const r = { phase, state, wait: w, with: who, working: false, since: ctx.phaseStart?.get?.(`${card?.id}|${phase}`) ?? (Number.isFinite(e?.readyAt) && REVIEW.includes(phase) ? e.readyAt : null), asOf, why, ...extra };
     if (wait?.ask != null) r.ask = wait.ask;
+    // #C1478: a card that is on main and has an open ask: the wait it has under the ask (pack, or install once packed), so its tiles and "Live in" read as a landed card's. Only a board card in the ship phases.
+    if (w === "ask" && (phase === "ship" || phase === "pack" || phase === "install") && e?.onMain === true && kind === "board" && e.noInstall !== true) { const af = e.packed !== true ? "pack" : e.installed !== true ? "install" : null; if (af) r.after = af; }
     // #C1388: the version a live card went out in ("1.226.10") as a plain fact, null otherwise; the Live tile of a product card names it.
     r.version = typeof e?.liveVersion === "string" && /^\d{1,4}\.\d{1,4}\.\d{1,4}$/.test(e.liveVersion) && e.phase === "live" ? e.liveVersion : null;
     // #C1388: the cards a `group` wait is for, [{ id, num }] (the page words it "Waiting for #C1357"), so it never reads the group's evidence.

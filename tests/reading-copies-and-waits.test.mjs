@@ -10,8 +10,8 @@ test("the page's STRIP, tileOf and tileAt are the module's, on every combination
   assert.deepEqual([...b.STRIP], [...STRIP]);
   const phases = [...STRIP, null, "plan", "constructor"];
   let n = 0;
-  for (const state of [...STATES, "waiting", undefined]) for (const wait of [...WAITS, null, undefined]) for (const overlay of [undefined, "paused", "blocked"]) for (const working of [true, false, undefined]) for (const phase of phases) {
-    const r = { id: "c", state, wait, overlay, working, phase };
+  for (const state of [...STATES, "waiting", undefined]) for (const wait of [...WAITS, null, undefined]) for (const overlay of [undefined, "paused", "blocked"]) for (const working of [true, false, undefined]) for (const after of [undefined, "pack", "install", "deploy"]) for (const phase of phases) {
+    const r = { id: "c", state, wait, overlay, working, phase, after };
     assert.equal(b.tileOf(r), tileOf(r), JSON.stringify(r));
     for (const at of [...STRIP, "plan"]) assert.equal(b.tileAt(r, at), tileAt(r, at), `${JSON.stringify(r)} at ${at}`);
     n++;
