@@ -1,0 +1,2 @@
+PASS #C1482 fold-data-fragments-1219, line from 18b3a85c107d51c00a95784b6fa8d7865481b8b0: re-cut; the fold redone on its base gives the same tree, byte for byte; suite 4223: 4222 pass, 0 fail, 1 skipped (a first run beside my mutants failed one timing test, watch-rearm-replaces-old-pin; green when run alone)
+signed-by: Checker 2
