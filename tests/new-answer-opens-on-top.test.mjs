@@ -158,6 +158,85 @@ describe("a new answer in a thread of his", { skip: SKIP, timeout: 180000 }, () 
       await page.close();
     });
 
+    test(`${name} width: a failed send reads nothing (the fold the send makes is not his reading), a held row is read only to what was drawn, a thread he opens by hand is read (Checker 2 F2, F4, F5)`, async () => {
+      const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+      const page = await browser.open({ width, height, seed });
+      await page.waitFor(`document.querySelector('#waiting details[data-id="t900"]')`, "the first draw");
+      await page.eval(`markSending("t-100");markSending("t-200")`);
+      const a1 = Date.now(), a3 = Date.now() + 10;
+      await feedMessages(page, [answer(1, "t-100", a1), answer(3, "t-200", a3)]);
+      await page.waitFor(`document.querySelector('#waiting details[data-id="th-t-100"]')&&document.querySelector('#waiting details[data-id="th-t-200"]')`, "both answers");
+      await sleep(80);
+      // F2: the send folds the row (a toggle event of its own); the save then fails, some time after.
+      for (const wait of [0, 50, 500]) {
+        await page.eval(`markSending("t-100")`);
+        await sleep(wait + 60);
+        await page.eval(`clearSending("t-100", true)`);
+        assert.equal(await page.eval(`newReplies("t-100").length`), 1, `a send that failed ${wait} ms on read nothing`);
+        await page.waitFor(`document.querySelector('#waiting details[data-id="th-t-100"]')&&document.querySelector('#waiting details[data-id="th-t-100"]').open===true`, "the thread back");
+        assert.ok((await order(page)).slice(0, 2).includes("th-t-100"), "and on top");
+      }
+      // The read mark never goes back.
+      const seen = await page.eval(`(()=>{markThreadSeen("t-999",Date.now(),Date.now()+5000);const a=seenAt("t-999");markThreadSeen("t-999",Date.now(),Date.now()+1000);return [a,seenAt("t-999")]})()`);
+      assert.equal(seen[1], seen[0], "a read mark never goes back");
+
+      // F4: text selected in the row holds it, so a second answer is not drawn; folding it reads only what was drawn.
+      await page.eval(`(()=>{const t=document.querySelector('#waiting details[data-id="th-t-100"] .t-text');const r=document.createRange();r.selectNodeContents(t);const s=getSelection();s.removeAllRanges();s.addRange(r)})()`);
+      const a2 = Date.now() + 100;
+      await feedMessages(page, [answer(1, "t-100", a1), answer(2, "t-100", a2), answer(3, "t-200", a3)]);
+      await page.waitFor(`threadOf("t-100").some(m=>m.text==="answer 2")`, "the second answer in the data");
+      await sleep(400);
+      assert.equal(await page.eval(`document.querySelector('#waiting details[data-id="th-t-100"]').innerText.includes("answer 2")`), false, "it was not drawn: the row is held for the selection");
+      await page.eval(`document.querySelector('#waiting details[data-id="th-t-100"]').open=false`);
+      await sleep(150);
+      await page.eval(`getSelection().removeAllRanges()`);
+      assert.equal(await page.eval(`newReplies("t-100").some(m=>m.text==="answer 2")`), true, "the answer he never saw is still new after the fold");
+
+      await page.waitFor(`document.querySelector('#waiting details[data-id="th-t-100"]').textContent.includes("answer 2")`, "the held row drawn once the selection is gone");
+      // F5: a thread the page left shut (he has a draft in another box), opened by hand, read and folded before any redraw: read.
+      await page.eval(`(()=>{const x=document.querySelector('#waiting details[data-id="th-t-200"] textarea');x.focus();x.value="drafting";x.dispatchEvent(new Event("input",{bubbles:true}))})()`);
+      await page.eval(`document.querySelector('#waiting details[data-id="th-t-100"]').open=true`);
+      await sleep(100);
+      await page.eval(`document.querySelector('#waiting details[data-id="th-t-100"]').open=false`);
+      await sleep(150);
+      assert.equal(await page.eval(`newReplies("t-100").length`), 0, "opened by hand and folded: read, whatever the draws did");
+      assert.deepEqual(page.problems, [], "the page logged no errors");
+      await page.close();
+    });
+
+    test(`${name} width: right after the rows move, a press on an option is not taken; later it is (Security R1)`, async () => {
+      const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+      const decide = (id, since) => ({ id, kind: "decision", since: ago(since), text: `Which way ${id}?`, from: "Manager", options: [{ key: "A", label: "Yes" }, { key: "B", label: "No" }] });
+      const page = await browser.open({ width, height, seed: { threads, messages: base, waiting: [decide("t910", 6), decide("t911", 5)] } });
+      await page.waitFor(`document.querySelector('#waiting details[data-id="t911"]')`, "the first draw");
+      await page.eval(`window.__presses = 0; document.addEventListener("click", (e) => { if (e.target.closest && e.target.closest("#waiting button.opt")) window.__presses++; })`);
+      await page.eval(`markSending("t-100")`);
+      await sleep(200);
+      await feedMessages(page, [answer(1, "t-100", Date.now())]);
+      await page.waitFor(`document.querySelector('#waiting details[data-id="th-t-100"]')`, "the answer drawn, above the asks");
+      await page.eval(`document.querySelector('#waiting details[data-id="t910"] button.opt').click()`);
+      assert.equal(await page.eval(`window.__presses`), 0, "a press right after the rows moved is not taken");
+      await sleep(900);
+      await page.eval(`document.querySelector('#waiting details[data-id="t910"] button.opt').click()`);
+      assert.equal(await page.eval(`window.__presses`), 1, "a press a moment later is");
+      await page.close();
+    });
+
+    test(`${name} width: with a box in use at the top of the page a redraw still holds the row in place; with none it stays at the top (Security's survivor)`, async () => {
+      const page = await browser.open({ width, height, seed });
+      await page.waitFor(`document.querySelector('#waiting details[data-id="t900"]')`, "the first draw");
+      await page.eval(`document.body.style.minHeight="4000px"`);
+      const grow = `anchored(()=>{const d=document.createElement("div");d.style.height="300px";d.className="spacer1471";const w=document.getElementById("waiting");w.insertBefore(d,w.firstChild)})`;
+      await page.eval(`window.scrollTo(0,0)`);
+      await page.eval(grow);
+      assert.equal(await page.eval(`window.scrollY`), 0, "nothing in use, at the top: the page stays at the top");
+      await page.eval(`document.querySelectorAll(".spacer1471").forEach(d=>d.remove());window.scrollTo(0,0)`);
+      await page.eval(`(()=>{const x=[...document.querySelectorAll('#waiting textarea')].find(t=>t.offsetParent);x.focus()})()`);
+      await page.eval(grow);
+      assert.ok(await page.eval(`window.scrollY`) >= 250, "a box in use: the row he is at keeps its place on screen");
+      await page.close();
+    });
+
     test(`${name} width: while he types, or has a draft, an answer anywhere moves nothing; it moves once he is done`, async () => {
       const page = await browser.open({ width, height, seed });
       await page.waitFor(`document.querySelector('#waiting details[data-id="t900"]')`, "the first draw");

@@ -49,6 +49,6 @@ test("the pill and the 'new' tag follow the same rule: another agent's message g
   const html = b.initRow(b.gates(b.enrich({ id: "x", name: "X", status: "active", level: "Quick", skip: ["plan"] })));
   assert.match(html, /<span class="newpill"[^>]*>1 new reply<\/span>/);
   assert.equal((html.match(/t-newtag/g) ?? []).length, 1, "one 'new' tag, on Manager's message");
-  assert.match(html, /t-new"><span class="t-from">Manager<\/span>/);
+  assert.match(html, /t-new" data-at="\d+"><span class="t-from">Manager<\/span>/);
   assert.doesNotMatch(html, /t-new"><span class="t-from">Builder<\/span>/);
 });

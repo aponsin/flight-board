@@ -63,12 +63,12 @@ test("with replies waiting the thread's label is marked, and its new replies car
   thread(b);
   const html = card(b);
   assert.match(html, /<details class="i-thread has-new" data-id="ith-x">/);
-  const news = html.match(/<div class="t-msg t-new">/g) ?? [];
+  const news = html.match(/<div class="t-msg t-new" data-at="\d+">/g) ?? [];
   assert.equal(news.length, 2, "the two replies waiting");
   assert.equal((html.match(/<span class="t-newtag">new<\/span>/g) ?? []).length, 2);
   const tail = html.slice(html.indexOf("old answer") - 200, html.indexOf("old answer") + 40);
   assert.doesNotMatch(tail, /t-new/, "an older reply is plain");
-  assert.match(html, /<div class="t-msg t-owner"><span class="t-from">Owner<\/span> <span class="t-at">/, "the owner's own messages stay plain");
+  assert.match(html, /<div class="t-msg t-owner" data-at="\d+"><span class="t-from">Owner<\/span> <span class="t-at">/, "the owner's own messages stay plain");
 });
 
 test("a thread drawn anywhere else (no newAt) is not marked: only a card's own thread carries the new-reply look", () => {
