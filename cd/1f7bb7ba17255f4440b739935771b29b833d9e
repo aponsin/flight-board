@@ -1,0 +1,2 @@
+PASS #C1478 landed-card-ask-land-green, line from 942bbc63f982d92910e2c286e3d55f2e15c3e0a8: suite 4186: 4185 pass, 0 fail, 1 skipped; mutation 15/16 (C4 equivalent: after is set only under an ask); 13 cards and groups with an open ask drawn from the real Worker reading. INFO: a paused landed card's ring is on Pack, the docs say it draws as before
+signed-by: Checker 2
