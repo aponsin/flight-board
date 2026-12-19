@@ -26,11 +26,16 @@ export function refusalWords(stderrText) {
   const t = String(stderrText ?? "");
   const tr = /^Trailer check: (\d{1,5}) commit\(s\) without a Board-Id trailer/m.exec(t);
   if (tr) return `the trailer check refused it (${tr[1]} commit(s) without a Board-Id trailer: put it in the LAST paragraph, in the same block as Co-Authored-By)`;
-  if (/^Scan( refused)?:/m.test(t)) return "the content scan refused it (what it found is not repeated here: run git push to see it)";
+  if (/^Scan refused:|^Scan: \d+ hit\(s\)/m.test(t)) return "the content scan refused it (what it found is not repeated here: run git push to see it)";
   if (/^Group order:/m.test(t)) return "the group order check refused it (run git push to see why)";
   return null;
 }
 export const refusalLine = (sha, branch, words) => `Not on origin: the push of ${String(sha ?? "HEAD").slice(0, 7)} to ${branch} was refused - ${words}. Later commits are not pushed either until it is fixed; then run git push.`;
+// #C1483: a kept line holds only while the commit it names is not on origin. When the commit just made has its parent already on origin's branch (the fix was pushed by hand, or this is a
+// fix by amend), the refusal is over: the line is dropped, not shown. false when git cannot say (no such remote branch yet, a root commit): then it is shown, as before.
+export function keptHolds({ git, sha, branch }) {
+  try { git(["merge-base", "--is-ancestor", `${sha ?? "HEAD"}^`, `refs/remotes/origin/${branch}`]); return false; } catch { return true; }
+}
 // Where the line is kept until a push works, inside .git, so the next commit shows it again.
 export const REFUSED_FILE = "fb-wip-push-refused";
 export function wipPush({ git, env = process.env, sha = null, ref = null }) {
@@ -62,8 +67,16 @@ function settle(r) {
   if (r.line) { say(r.line); try { if (p) writeFileSync(p, `${r.line}\n`); } catch { /* shown now at least */ } return; }
   if (r.pushed) { try { if (p) rmSync(p, { force: true }); } catch { /* ignore */ } }
 }
-// A refusal kept from an earlier commit, shown when the new push runs detached (its own result comes after this process has returned, and a push that works clears the file).
-function showKept() { try { const p = refusedPath(); if (p && existsSync(p)) say(`(from an earlier commit, still not on origin) ${readFileSync(p, "utf8").trim()}`); } catch { /* ignore */ } }
+// A refusal kept from an earlier commit, shown when the new push runs detached (its own result comes after this process has returned, and a push that works clears the file). #C1483: dropped, not shown,
+// when it no longer holds. The detached push itself never writes to the commit's streams: it records its refusal in the file, and the next commit shows it.
+function showKept(sha, branch) {
+  try {
+    const p = refusedPath();
+    if (!p || !existsSync(p)) return;
+    if (!keptHolds({ git: run, sha, branch })) { rmSync(p, { force: true }); return; }
+    say(`(from an earlier commit, still not on origin) ${readFileSync(p, "utf8").trim()}`);
+  } catch { /* ignore */ }
+}
 
 function main() {
   try {
@@ -74,8 +87,8 @@ function main() {
     if (!branchToPush(ref)) return;
     const sha = run(["rev-parse", "HEAD"]).trim();
     if (process.env.FB_WIP_PUSH_SYNC === "1") { settle(wipPush({ git: run, sha, ref })); return; }
-    showKept(); // the push below runs after this process has returned, so what is known now is the earlier refusal
-    spawn(process.execPath, [fileURLToPath(import.meta.url), "--now", `--sha=${sha}`, `--ref=${ref.trim()}`], { detached: true, stdio: ["ignore", "ignore", "inherit"], cwd: process.cwd() }).unref();
+    showKept(sha, branchToPush(ref)); // the push below runs after this process has returned, so what is known now is the earlier refusal
+    spawn(process.execPath, [fileURLToPath(import.meta.url), "--now", `--sha=${sha}`, `--ref=${ref.trim()}`], { detached: true, stdio: "ignore", cwd: process.cwd() }).unref();
   } catch { /* the commit is never harmed */ }
 }
 
