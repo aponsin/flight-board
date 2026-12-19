@@ -2430,7 +2430,7 @@ function cardEta(i){return queueEta(i)??derivedEta(i)??num(i&&i.etaLive)}
 function shownEta(i){return STORE&&i&&(i.status==="paused"||i.status==="blocked"||landWait(i))?null:cardEta(i)}
 // #C1475 (the owner, #T2340: "Live in" said 1 min for a card that had landed and waited for hours): a board card that is on main and waits for its pack or for his install has no time that anything
 // supports (no step records either wait, so there is no median of them, and nothing says when it landed), so its ETA box never counts down: it says what the card waits for. null for any other card.
-function landWait(i){if(!STORE||!i||i.status==="done"||i.dropped||i.status==="paused"||i.status==="blocked")return null;const R=readingOf(i.id);return R.state==="waiting"&&(R.wait==="pack"||R.wait==="install")&&(R.phase==="ship"||R.phase==="pack"||R.phase==="install")&&cardRepo(i)===BOARD_REPO?R.wait:null}
+function landWait(i){if(!STORE||!i||i.status==="done"||i.dropped||i.status==="paused"||i.status==="blocked")return null;const R=readingOf(i.id);const w=R.wait==="ask"?R.after:R.wait;return R.state==="waiting"&&(w==="pack"||w==="install")&&(R.phase==="ship"||R.phase==="pack"||R.phase==="install")&&cardRepo(i)===BOARD_REPO?w:null}
 const landWaitBox=w=>`<div class="lbl">Waits for</div><div class="big">${w==="pack"?"pack":"install"}</div><div class="lbl">no time to give</div>`;
 // How long a step should take (#C348, the owner: "missing timings"): the median hours by card size (nudges.etaHours),
 // in ms, or null for a size it doesn't know.
@@ -2748,7 +2748,7 @@ function tileOf(r){if(!r)return "future";if(r.state==="done")return "done";
   if(r.state==="stuck"||r.state==="working"||r.state==="unknown"||r.state==="queued")return r.state;
   if(r.working&&r.state==="rework")return "working";if(r.wait==="ask")return "ask";
   if(r.wait==="pack"||r.wait==="install"||r.wait==="deploy")return "afterwork";return "wait"}
-function tilePhase(r){return r&&r.state==="waiting"&&(r.wait==="pack"||r.wait==="install")&&(r.phase==="ship"||r.phase==="pack"||r.phase==="install")?r.wait:r&&r.phase}
+function tilePhase(r){const here=r&&r.state==="waiting"&&(r.phase==="ship"||r.phase==="pack"||r.phase==="install");return here&&(r.wait==="pack"||r.wait==="install")?r.wait:here&&r.wait==="ask"&&(r.after==="pack"||r.after==="install")?r.after:r&&r.phase}
 function tileAt(r,phase){if(r&&r.state==="done")return "done";const p=tilePhase(r),here=STRIP.indexOf(p),at=STRIP.indexOf(phase);
   if(here<0||at<0)return phase===p?tileOf(r):"future";return at<here?"done":at===here?tileOf(r):"future"}
 // The reading served for a card; a card the Worker has not served one for reads "unknown" (the plain ring), never a guess from the evidence.
