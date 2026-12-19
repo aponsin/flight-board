@@ -83,12 +83,17 @@ export function packOfferRefusal(o, { on }) {
 // What the owner reads: the title (only #C numbers and the pack number are ever printed; card ids and group names are words an agent chose) and the lines he pastes.
 export const installTitle = (o) => `Install pack ${o.pack} (${o.cards.length <= 6 ? [...o.cards].sort((a, b) => a - b).map((n) => `#C${n}`).join(", ") : `${o.cards.length} cards`})`;
 const step = (folder, file, hash, run) => `if [ "$(shasum -a 256 ${folder}/${file} | cut -c1-64)" = ${hash} ]; then ${run}; else echo 'CHECK FAILED: ${file} is not the signed file. Paste this line to Manager.'; fi`;
+// #C1477 (Checker 2's F15): the two lines that say whether the app must be restarted. Whether it must can change while the same pack is offered (he runs an earlier pack's hooks line, so the commit the hooks run
+// moves), so the comparison that decides "this is the same pack" leaves exactly these lines out (commandsCore): a change in them corrects the open ask once, it is not another pack.
+export const RESTART_YES = "echo 'Now quit the app and open it again: hooks load when a session starts.'";
+export const RESTART_NO = "echo 'No restart needed: this pack changes no file a session has loaded. Ignore the last words of the hooks line above if they tell you to restart.'";
+export const commandsCore = (commands) => (Array.isArray(commands) ? commands.filter((c) => c !== RESTART_YES && c !== RESTART_NO) : commands);
 export function installCommands(o) {
   const f = o.folder, n = o.pack;
   const out = [step(f, "board-deploy.mjs", o.run, `node ${f}/board-deploy.mjs ${n} ${o.deploy} ${o.tree}`)];
   // The steps the one command leaves by hand, in the order the steps file gives them (hooks, then the landing job, then the probe jobs), each only with its own signed hash.
   // The hooks step prints its own restart words; they are true only when a hook file changed (restart), otherwise the line after it says so.
-  if (o.hooks !== "none") out.push(step(f, `board-store-hooks-${n}.mjs`, o.hooks, `node ${f}/board-store-hooks-${n}.mjs`), o.restart ? "echo 'Now quit the app and open it again: hooks load when a session starts.'" : "echo 'No restart needed: this pack changes no file a session has loaded. Ignore the last words of the hooks line above if they tell you to restart.'");
+  if (o.hooks !== "none") out.push(step(f, `board-store-hooks-${n}.mjs`, o.hooks, `node ${f}/board-store-hooks-${n}.mjs`), o.restart ? RESTART_YES : RESTART_NO);
   if (o.land !== "none") out.push(step(f, `board-store-land-${n}.mjs`, o.land, `node ${f}/board-store-land-${n}.mjs`));
   if (o.probes !== "none") out.push(step(f, `board-store-probes-${n}.mjs`, o.probes, `node ${f}/board-store-probes-${n}.mjs`));
   return out;

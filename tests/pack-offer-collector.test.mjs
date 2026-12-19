@@ -521,3 +521,55 @@ test("the restart words count what hookEntries writes and what git could not rea
     assert.equal(restartNeeded(w.git, again, commit("#C8 removed")), true);
   } finally { rmSync(w.root, { recursive: true, force: true }); }
 });
+
+// #C1477 (Checker 2's W6): a call-off that is the act itself (no newest pack is waiting, so the withdrawal is the only thing posted) is remembered like one that rides along, and is not posted again every run.
+test("a call-off that is the whole act is remembered once posted and not posted again; one the Worker refused is tried again (#C1477, Checker 2 W6)", async () => {
+  const w = world();
+  try {
+    writeFileSync(join(w.folder, "board-store-deploy-pc0.mjs"), `const SIGNED = "${w.base}";`);
+    writeFileSync(join(w.folder, "board-store-deploy-pc2.done"), w.pin); // pc2 ran: nothing waits, so the call-off of pc0 is the act itself
+    const p = w.plan();
+    assert.equal(p.act, "withdraw", JSON.stringify(p));
+    assert.equal(p.withdraw.why, "replaced");
+    const seen = [];
+    const ok = async (_p, b) => { seen.push(`${b.kind} ${b.pack}`); return { ok: true, status: 200, json: async () => ({}) }; };
+    const bad = async () => ({ ok: false, status: 500, json: async () => ({}) });
+    await packOfferJob({ folder: w.folder, repoPath: w.repo, home: w.root, post: bad, git: w.git });
+    assert.equal(readCalledOff(w.folder).size, 0, "a refused call-off is not remembered");
+    await packOfferJob({ folder: w.folder, repoPath: w.repo, home: w.root, post: ok, git: w.git });
+    assert.deepEqual(seen, ["withdraw pc0"]);
+    assert.ok(readCalledOff(w.folder).has(`pc0:${w.base}`), "remembered");
+    assert.equal(w.plan().act, "none", "the next run has nothing to post");
+    await packOfferJob({ folder: w.folder, repoPath: w.repo, home: w.root, post: ok, git: w.git });
+    assert.deepEqual(seen, ["withdraw pc0"], "not posted again");
+  } finally { rmSync(w.root, { recursive: true, force: true }); }
+});
+
+// #C1477 (Checker 2's W17): the job itself reads the commit the hooks run (settings.json under its home) and gives it to the plan; with no hooks commit the offer would always say restart.
+test("the job gives the plan the commit the hooks run: a page-only pack posts restart false, and with no hooks in the home it posts restart true (#C1477, Checker 2 W17)", async () => {
+  const w = world();
+  try {
+    const put = (f, text) => { execFileSync("mkdir", ["-p", join(w.repo, f.split("/").slice(0, -1).join("/") || ".")]); writeFileSync(join(w.repo, f), text); };
+    put("gate/stop.mjs", "stop 1\n"); put("gate/first-push.mjs", "push 1\n"); put("worker/page.mjs", "page 1\n");
+    w.g("add", "-A"); w.g("commit", "-q", "-m", "#C2 hooks at this commit");
+    const installedNow = w.g("rev-parse", "HEAD");
+    put("worker/page.mjs", "page 2\n");
+    w.g("add", "-A"); w.g("commit", "-q", "-m", "#C4 page only");
+    const pin = w.g("rev-parse", "HEAD");
+    w.g("update-ref", "refs/remotes/origin/main", pin);
+    writeFileSync(join(w.folder, "board-store-deploy-pc2.mjs"), `const SIGNED = "${pin}";`);
+    writeFileSync(join(w.folder, "board-store-deploy-pc1.mjs"), `const SIGNED = "${installedNow}";`);
+    writeFileSync(join(w.folder, "board-store-deploy-pc1.done"), installedNow);
+    w.g("notes", "--ref=flight-board/security", "add", "-f", "-m", "SECURE ok", installedNow);
+    w.g("notes", "--ref=flight-board/security", "add", "-f", "-m", "SECURE ok", pin);
+    w.g("notes", "--ref=flight-board/pack", "add", "-f", "-m", `${safeLine({ ...w.sign(), pin, from: installedNow, deploy: sha(`const SIGNED = "${pin}";`) })}\nsigned-by: Security`, pin);
+    const run = async () => { let body = null; await packOfferJob({ folder: w.folder, repoPath: w.repo, home: w.root, post: async (_p, b) => { body = b; return { ok: true, status: 200, json: async () => ({}) }; }, git: w.git }); return body; };
+    assert.equal((await run())?.restart, true, "no settings file: the hooks commit is unknown, so it asks");
+    const cmd = (file) => `'/node' '/h/.flight-board/install/${installedNow}/gate/${file}' --config '/c'`;
+    execFileSync("mkdir", ["-p", join(w.root, ".claude")]);
+    writeFileSync(join(w.root, ".claude", "settings.json"), JSON.stringify({ hooks: { Stop: [{ hooks: [{ type: "command", command: cmd("stop.mjs") }] }], PreToolUse: [{ hooks: [{ type: "command", command: cmd("first-push.mjs") }] }] } }));
+    const b = await run();
+    assert.equal(b?.kind, "offer");
+    assert.equal(b.restart, false, "the hooks run the installed commit and the pack changes only the page");
+  } finally { rmSync(w.root, { recursive: true, force: true }); }
+});
