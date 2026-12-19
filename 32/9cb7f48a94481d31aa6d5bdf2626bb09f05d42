@@ -1,0 +1,2 @@
+FINDINGS #C1484 scan-reads-names-too: F1 MEDIUM a listed entry of two words written with dashes in a file or branch name is not found (6 of the 17 entries on the real list have a space). Mutation 12/16 (C3, C4, C6, D2 survive). Full suite not run on this tip
+signed-by: Checker 2
