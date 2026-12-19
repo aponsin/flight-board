@@ -1,0 +1,1 @@
+LOOK-OK #C1471: rendered again at this tip. Row order, sizes and scroll match 05b22daf in light and dark, 1280 and 390, Chromium and WebKit. Option press guard: a press right after rows move sends nothing and leaves the ask open; the next press after 0.7 s is taken; a redraw that moves nothing blocks no press.
