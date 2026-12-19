@@ -3,11 +3,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
+import { mkdtempSync, writeFileSync, rmSync, existsSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { packOfferPlan, packOfferJob, cardNumbers, installedPin, packHashes } from "../collector/pack-offer.mjs";
+import { packOfferPlan, packOfferJob, cardNumbers, installedPin, packHashes, packUnsigned, rangeSecure } from "../collector/pack-offer.mjs";
+import { packBuildJob } from "../collector/pack-build.mjs";
 import { safeLine } from "../worker/pack-offer.mjs";
 import { probeFetch } from "../scripts/probe-fetch.mjs";
 
@@ -41,7 +42,7 @@ test("everything holds: the plan is one offer with only numbers, hashes and the 
     assert.deepEqual(p.offer.cards, [1472]);
     assert.equal(p.offer.pack, "pc2");
     assert.equal(p.offer.installed, w.from);
-    assert.deepEqual(Object.keys(p.offer).sort(), ["cards", "deploy", "folder", "from", "hooks", "installed", "kind", "land", "pack", "pin", "probes", "run", "steps", "tree"]);
+    assert.deepEqual(Object.keys(p.offer).sort(), ["cards", "deploy", "folder", "from", "hooks", "installed", "kept", "kind", "land", "pack", "pin", "probes", "run", "steps", "tree"]);
     assert.equal(installedPin(w.folder), w.from);
     assert.equal(packHashes(w.folder, "pc2").hooks, "none");
   } finally { rmSync(w.root, { recursive: true, force: true }); }
@@ -121,5 +122,105 @@ test("the job posts the plan with the probe's fetch: a redirect to another host 
     assert.deepEqual([refused.posted, refused.rule], [false, "pack-offer-off"]);
     const none = await packOfferJob({ folder: "", repoPath: w.repo, post: async () => assert.fail("no post") });
     assert.equal(none.act, "none");
+  } finally { rmSync(w.root, { recursive: true, force: true }); }
+});
+
+// A third pack waiting on top of the world's pack 2: its deploy file names a new commit, and it is signed or not.
+function pc3(w, { sign = false } = {}) {
+  const pin3 = w.commit("#C1473 the third one");
+  w.g("update-ref", "refs/remotes/origin/main", pin3);
+  writeFileSync(join(w.folder, "board-store-deploy-pc3.mjs"), `const SIGNED = "${pin3}";`);
+  return pin3;
+}
+
+test("an older pack that never ran keeps its ask only while its sign holds: an UNSAFE sign or a changed file calls it off though a newer pack waits unsigned (Checker 2 F1, Security R2)", () => {
+  for (const how of ["unsafe", "changed file"]) {
+    const w = world();
+    try {
+      pc3(w);
+      if (how === "unsafe") w.g("notes", "--ref=flight-board/pack", "add", "-f", "-m", `${safeLine(w.sign())}\nsigned-by: Security\n\nUNSAFE pack=pc2 pin=${w.pin}\nsigned-by: Security`, w.pin);
+      else writeFileSync(join(w.folder, "board-store-pc2-steps.md"), "steps, changed after the sign");
+      const p = w.plan();
+      assert.equal(p.act, "withdraw", how);
+      assert.deepEqual(p.withdraw, { kind: "withdraw", pack: "pc2", pin: w.pin, ...(how === "unsafe" ? {} : { why: "changed" }) }, how);
+    } finally { rmSync(w.root, { recursive: true, force: true }); }
+  }
+  const w = world();
+  try { pc3(w); const p = w.plan(); assert.equal(p.act, "none"); assert.equal(p.withdraws, undefined, "pc2 still holds: nothing to call off"); } finally { rmSync(w.root, { recursive: true, force: true }); }
+});
+
+test("the job posts every withdrawal before the offer of the newest pack", async () => {
+  const w = world();
+  try {
+    const pin3 = pc3(w);
+    writeFileSync(join(w.folder, "board-store-deploy-pc3.mjs"), `const SIGNED = "${pin3}";`);
+    writeFileSync(join(w.folder, "board-store-tree-pc3.mjs"), "tree3");
+    writeFileSync(join(w.folder, "board-store-pc3-steps.md"), "steps3");
+    const s3 = { pack: "pc3", pin: pin3, from: w.from, deploy: sha(`const SIGNED = "${pin3}";`), tree: sha("tree3"), run: sha("run"), steps: sha("steps3"), hooks: "none", land: "none", probes: "none" };
+    w.g("notes", "--ref=flight-board/pack", "add", "-f", "-m", `${safeLine(s3)}\nsigned-by: Security`, pin3);
+    w.g("notes", "--ref=flight-board/pack", "add", "-f", "-m", `UNSAFE pack=pc2 pin=${w.pin}\nsigned-by: Security`, w.pin);
+    const seen = [];
+    const r = await packOfferJob({ folder: w.folder, repoPath: w.repo, home: w.root, git: w.git, post: async (path, body) => { seen.push(`${body.kind}:${body.pack}`); return { ok: true, status: 200, json: async () => ({}) }; } });
+    assert.deepEqual(seen, ["withdraw:pc2", "offer:pc3"], JSON.stringify(w.plan()).slice(0, 400));
+    assert.equal(r.act, "offer");
+  } finally { rmSync(w.root, { recursive: true, force: true }); }
+});
+
+test("the offer names the packs whose deploy step ran (kept): the older ones whose asks a later pack must not call off", () => {
+  const w = world();
+  try { assert.deepEqual(w.plan().offer.kept, [1]); } finally { rmSync(w.root, { recursive: true, force: true }); }
+});
+
+test("a pack signed from a pin that another install has since replaced wakes Security for a fresh sign, and a rebuilt pack replaces it (Checker 2 F4)", () => {
+  const w = world();
+  try {
+    writeFileSync(join(w.folder, "board-store-deploy-pc2.done"), w.pin); // pc2 was installed: the installed pin is now pc2's
+    const pin3 = pc3(w);
+    w.g("notes", "--ref=flight-board/pack", "add", "-f", "-m", `${safeLine({ ...w.sign(), pack: "pc3", pin: pin3, deploy: sha(`const SIGNED = "${pin3}";`) })}\nsigned-by: Security`, pin3); // signed from the OLD pin (pc1's)
+    assert.notEqual(w.plan().act, "offer");
+    assert.deepEqual(packUnsigned({ folder: w.folder, repoPath: w.repo, setting: true, git: w.git }), { pack: "pc3", stale: true });
+    // a pc3 signed from the installed pin is no wake
+    w.g("notes", "--ref=flight-board/pack", "add", "-f", "-m", `${safeLine({ ...w.sign(), pack: "pc3", pin: pin3, from: w.pin, deploy: sha(`const SIGNED = "${pin3}";`) })}\nsigned-by: Security`, pin3);
+    assert.equal(packUnsigned({ folder: w.folder, repoPath: w.repo, setting: true, git: w.git }), null);
+  } finally { rmSync(w.root, { recursive: true, force: true }); }
+});
+
+test("nothing runs from main's tip until every commit since the installed pack is signed SECURE, and the tip is not recorded as tried (Security R1)", () => {
+  const w = world();
+  try {
+    const v = { cards: [{ id: "c-1", num: 1, repo: "flight-board" }], evidence: { knobs: { value: { values: { packOfferOn: 1 } } }, "cards.c-1": { value: { phase: "ship", onMain: true, headSha12: "aaaaaaaaaaaa" } } } };
+    let ran = 0;
+    const go = () => packBuildJob({ view: v, folder: w.folder, repoPath: w.repo, dir: w.folder, git: w.git, run: () => { ran++; return { status: 0 }; } });
+    // the world's pack 2 already exists at the tip: use a folder where the newest pack is the installed one, so a build at the tip is due
+    rmSync(join(w.folder, "board-store-deploy-pc2.mjs"));
+    w.g("notes", "--ref=flight-board/security", "remove", w.pin);
+    const blocked = go();
+    assert.equal(blocked.built, false);
+    assert.match(blocked.why, /not signed SECURE yet: nothing is run/);
+    assert.equal(ran, 0, "run() was never called");
+    assert.equal(existsSync(join(w.folder, "pack-build-state.json")), false, "the tip is not recorded as tried");
+    w.g("notes", "--ref=flight-board/security", "add", "-f", "-m", "SECURE ok", w.pin);
+    const r = go();
+    assert.equal(r.built, true, JSON.stringify(r));
+    assert.equal(ran, 1, "built once it is signed");
+  } finally { rmSync(w.root, { recursive: true, force: true }); }
+});
+
+test("a range that cannot be read counts as unsigned, never as signed", () => {
+  assert.deepEqual(rangeSecure({ git: () => null, from: "a".repeat(40), to: "b".repeat(40) }).ok, false);
+});
+
+test("UNSAFE withdraws however it is spelled: a malformed or hand-written line still withdraws, and a later SAFE restores it (Security R4)", () => {
+  const w = world();
+  try {
+    const safe = `${safeLine(w.sign())}\nsigned-by: Security`;
+    for (const bad of [`UNSAFE pack=pc2 pin=${w.pin} why=bad\nsigned-by: Security`, `UNSAFE pack=pc2 pin=${w.pin}\nsigned-by: Security\nsigned-by: Security`, `UNSAFE pack=pc2\nsigned-by: Security`, `UNSAFE pin=${w.pin}`, `UNSAFE`.padEnd(8) + ` pack=pc2 pin=${w.pin}   `]) {
+      w.g("notes", "--ref=flight-board/pack", "add", "-f", "-m", `${safe}\n\n${bad}`, w.pin);
+      assert.equal(w.plan().act, "withdraw", JSON.stringify(bad));
+    }
+    w.g("notes", "--ref=flight-board/pack", "add", "-f", "-m", `${safe}\n\nUNSAFE pack=pc2 pin=${w.pin} why=bad\n\n${safe}`, w.pin);
+    assert.equal(w.plan().act, "offer", "a later SAFE block restores it");
+    w.g("notes", "--ref=flight-board/pack", "add", "-f", "-m", `${safe}\n\nUNSAFE pack=pc9 pin=${"9".repeat(40)}`, w.pin);
+    assert.equal(w.plan().act, "offer", "an UNSAFE for another pack and pin changes nothing");
   } finally { rmSync(w.root, { recursive: true, force: true }); }
 });

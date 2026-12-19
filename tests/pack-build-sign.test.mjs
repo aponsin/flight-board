@@ -5,14 +5,16 @@ import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { packBuildDecision, packBuildJob, NO_PACK_PATHS } from "../collector/pack-build.mjs";
+import { packBuildDecision, packBuildJob, NO_PACK_PATHS, endPassedOf, BUILD_RUNNER } from "../collector/pack-build.mjs";
 import { packUnsigned } from "../collector/pack-offer.mjs";
 import { packReviewCards } from "../collector/store-dispatch.mjs";
 import { signBlock } from "../scripts/sign-pack.mjs";
 import { signOf } from "../worker/pack-offer.mjs";
+import { dispatchLine } from "../gate/reset.mjs";
 
 const sha = (s) => createHash("sha256").update(s).digest("hex");
 const on = { knobs: { value: { values: { packOfferOn: 1 } } } };
+const SECURE_OK = () => ({ ok: true, count: 1, unsigned: 0 });
 const card = (num, extra = {}) => ({ id: `c-${num}`, num, repo: "flight-board", ...extra });
 const landedEv = { phase: "ship", onMain: true, headSha12: "aaaaaaaaaaaa" };
 const view = (cards, evs = {}, knobs = on) => ({ cards, evidence: { ...knobs, ...Object.fromEntries(cards.map((c) => [`cards.${c.id}`, { value: evs[c.id] ?? landedEv }])) } });
@@ -41,7 +43,7 @@ test("a paused, blocked or held landed card is not built over; a closed or insta
   assert.equal(packBuildDecision(view([card(1, { hold_end: "ask t5" })])).build, false);
   assert.equal(packBuildDecision(view([card(1, { done_at: 5 })])).build, false);
   assert.equal(packBuildDecision(view([card(1)], { "c-1": { ...landedEv, installed: true } })).build, false);
-  assert.deepEqual(packBuildDecision(view([card(1), card(2, { paused: 1 })])).cards, [1], "a paused card outside any group asks nothing of the build");
+  assert.equal(packBuildDecision(view([card(1), card(2, { paused: 1 })])).build, false, "a landed card that is paused stops the pack (see the next test)");
 });
 
 test("another repository's card never counts", () => {
@@ -61,7 +63,7 @@ function jobWorld(paths) {
   const calls = [];
   const git = (a) => { calls.push(a.join(" ")); if (a[0] === "rev-parse") return tip; if (a[0] === "diff") return paths.join("\n"); return ""; };
   const run = (cmd, args) => { calls.push(`${cmd} ${args.slice(1, 3).join(" ")}`); return { status: 0 }; };
-  return { folder, tip, calls, git, run, go: () => packBuildJob({ view: view([card(1)]), folder, repoPath: "/r", dir: folder, git, run }) };
+  return { folder, tip, calls, git, run, go: () => packBuildJob({ view: view([card(1)]), folder, repoPath: "/r", dir: folder, git, run, secure: SECURE_OK }) };
 }
 
 test("the job makes the next pack number at main's tip once; tests-only landings and a tip already tried build nothing", () => {
@@ -110,4 +112,89 @@ test("an unsigned waiting pack wakes Security once by pseudo-card; a signed one,
   assert.deepEqual(packReviewCards({ pack: "../x" }), []);
   assert.equal(packUnsigned({ folder: "/nope", repoPath: "/r", setting: true }), null);
   assert.equal(packUnsigned({ folder: "/nope", repoPath: "/r", setting: false }), null);
+});
+
+test("a landed card that is held, paused or blocked stops the pack, in a group or alone: main's tip carries it (Checker 2 F2)", () => {
+  for (const extra of [{ paused: 1 }, { blocked_reason: "waits" }, { hold_end: "a-open" }]) {
+    const d = packBuildDecision(view([card(1), card(2, extra)]));
+    assert.equal(d.build, false, JSON.stringify(extra));
+    assert.match(d.why, /a landed card is held: #C2/);
+    const g = packBuildDecision(view([card(1, { batch: "g-a" }), card(2, { batch: "g-a", ...extra })]));
+    assert.equal(g.build, false, `in one group: ${JSON.stringify(extra)}`);
+  }
+  assert.deepEqual(packBuildDecision(view([card(1), card(2, { paused: 1 })], { "c-2": { phase: "checker", headSha12: "bbbbbbbbbbbb" } })).cards, [1], "held and NOT landed: it asks nothing of the build");
+  assert.equal(packBuildDecision(view([card(2, { paused: 1 })], { "c-2": { ...landedEv, installed: true } })).build, false, "installed: nothing waits");
+});
+
+test("a hold whose end has come (its ask closed, outdated or its card dropped) no longer stops the build: the dispatch's own reading of the view (Checker 2 F6)", () => {
+  const asks = [{ id: "a-open", closed_at: null, outdated_at: null }, { id: "a-shut", closed_at: 5, outdated_at: null }, { id: "a-old", closed_at: null, outdated_at: 7 }];
+  const v = (ref) => ({ ...view([card(1), card(2, { hold_end: ref })]), asks });
+  assert.equal(packBuildDecision(v("a-open")).build, false, "an open ask holds");
+  assert.deepEqual(packBuildDecision(v("a-shut")).cards, [1, 2], "a closed ask has ended the hold");
+  assert.deepEqual(packBuildDecision(v("a-old")).cards, [1, 2], "an outdated ask too");
+  assert.equal(packBuildDecision(v("a-unknown")).build, false, "an id the view does not hold stays open");
+  assert.equal(endPassedOf({ cards: [{ id: "k", dropped: 1 }] })("k"), true);
+  assert.equal(endPassedOf({ cards: [{ id: "k" }] })("k"), false);
+});
+
+test("a failed build is tried again after 15 minutes, not before, and a done one never; a build that runs apart leaves its checkout to itself (Checker 2 F5)", () => {
+  const w = jobWorld(["worker/a.mjs"]);
+  try {
+    let status = 1;
+    const go = (at) => packBuildJob({ view: view([card(1)]), folder: w.folder, repoPath: "/r", dir: w.folder, git: w.git, run: () => ({ status }), now: at, secure: SECURE_OK });
+    const T0 = 1_800_000_000_000;
+    assert.equal(go(T0).why, "make-pair failed");
+    assert.match(go(T0 + 5 * 60_000).why, /failed lately/, "not at once");
+    assert.equal(go(T0 + 16 * 60_000).why, "make-pair failed", "tried again after 15 minutes");
+    status = 0;
+    assert.equal(go(T0 + 40 * 60_000).built, true);
+    assert.match(go(T0 + 99 * 60_000).why, /built already/, "done: never again");
+  } finally { rmSync(w.folder, { recursive: true, force: true }); }
+  const d = jobWorld(["worker/a.mjs"]);
+  try {
+    const started = [];
+    const r = packBuildJob({ view: view([card(1)]), folder: d.folder, repoPath: "/r", dir: d.folder, git: d.git, start: (cmd, args) => started.push([cmd, args]), secure: SECURE_OK });
+    assert.equal(r.started, true);
+    assert.equal(r.built, false, "started is not built");
+    assert.equal(started.length, 1);
+    assert.equal(started[0][1][0], "-e");
+    assert.equal(started[0][1][1], BUILD_RUNNER);
+    assert.equal(started[0][1][2], d.tip);
+    assert.ok(!d.calls.some((c) => c.startsWith("worktree remove")), "the checkout is the build's own to remove");
+    assert.match(packBuildJob({ view: view([card(1)]), folder: d.folder, repoPath: "/r", dir: d.folder, git: d.git, start: () => started.push(1), secure: SECURE_OK }).why, /being built/);
+    assert.equal(started.length, 1, "no second start while it runs");
+  } finally { rmSync(d.folder, { recursive: true, force: true }); }
+});
+
+test("the newest pack stands at its tip, unless Security signed it from a pin that is no longer the installed one: then a new pack is built at the same tip (Checker 2 F4)", () => {
+  const w = jobWorld(["worker/a.mjs"]);
+  try {
+    const from = "a".repeat(40);
+    writeFileSync(join(w.folder, "board-store-deploy-pc2.mjs"), `const SIGNED = "${w.tip}";`);
+    const sign = (f) => `SAFE pack=pc2 pin=${w.tip} from=${f} deploy=${"1".repeat(64)} tree=${"2".repeat(64)} run=${"3".repeat(64)} steps=${"4".repeat(64)} hooks=none land=none probes=none\nsigned-by: Security`;
+    const git = (note) => (a) => (a[0] === "notes" ? note : w.git(a));
+    const go = (note) => packBuildJob({ view: view([card(1)]), folder: w.folder, repoPath: "/r", dir: w.folder, git: git(note), run: () => ({ status: 0 }), secure: SECURE_OK });
+    assert.match(go(sign(from)).why, /newest pack's pin already/, "signed from the installed pin: it stands");
+    assert.match(go(null).why, /newest pack's pin already/, "unsigned: it stands (Security signs it)");
+    writeFileSync(join(w.folder, "board-store-deploy-pc1.done"), "x".repeat(40)); // pc1's install no longer holds its pin: nothing installed
+    assert.match(go(sign(from)).why, /no pack has been installed/);
+    writeFileSync(join(w.folder, "board-store-deploy-pc1.done"), from);
+    writeFileSync(join(w.folder, "board-store-deploy-pc0.mjs"), `const SIGNED = "${"c".repeat(40)}";`);
+    writeFileSync(join(w.folder, "board-store-deploy-pc0.done"), "c".repeat(40));
+    // the installed pack is now a different one from the pin the sign was made from
+    writeFileSync(join(w.folder, "board-store-deploy-pc1.done"), from);
+    const other = "d".repeat(40);
+    writeFileSync(join(w.folder, "board-store-deploy-pc1.mjs"), `const SIGNED = "${other}";`);
+    writeFileSync(join(w.folder, "board-store-deploy-pc1.done"), other);
+    const r = go(sign(from));
+    assert.equal(r.built, true, JSON.stringify(r));
+    assert.equal(r.n, 3, "a new pack number at the same tip");
+  } finally { rmSync(w.folder, { recursive: true, force: true }); }
+});
+
+test("Security's dispatch line for an unsigned pack says what to do: check it and sign it with sign-pack.mjs, not the generic idle line (Checker 2 F7)", () => {
+  const line = dispatchLine({ card: "pack-review-pc7", role: "Security", phase: "ship", step: "packsign", level: 1, since: 1 });
+  assert.match(line, /^DISPATCH pack-review-pc7 at ship: it is a deploy pack built and waiting for your sign/);
+  assert.match(line, /sign-pack\.mjs safe <pack>/);
+  assert.doesNotMatch(line, /your session has been idle/);
 });

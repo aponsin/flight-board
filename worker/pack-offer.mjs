@@ -24,10 +24,13 @@ export const parseUnsafe = (line) => { const m = UNSAFE.exec(String(line ?? ""))
 export const safeLine = (f) => `SAFE ${SIGN_FIELDS.map((k) => `${k}=${f[k]}`).join(" ")}`;
 
 // What a pack's note says about pack `pack` at `pin`: { state: "safe", sign } | { state: "withdrawn" } | { state: "none" }. The note is blocks separated by a blank line; a block counts only when
-// it is exactly its sign line and `signed-by: Security`; the newest counting block for that pack and pin wins.
+// it is exactly its sign line and `signed-by: Security`; the newest counting block for that pack and pin wins. A block that BEGINS "UNSAFE" and names this pack or pin withdraws whatever else it holds.
 export function signOf(noteText, pack, pin) {
   let out = { state: "none" };
   for (const block of String(noteText ?? "").split(/\n\s*\n/)) {
+    // Fail safe: any block that begins UNSAFE and names this pack or this pin withdraws it, however it is spelled after that (a hand-written note must never leave a pack SAFE).
+    const first = block.trim().split("\n")[0] ?? "";
+    if (/^UNSAFE(\s|$)/.test(first) && first.split(/\s+/).some((t) => t === `pack=${pack}` || t === `pin=${pin}`)) { out = { state: "withdrawn" }; continue; }
     const lines = block.trim().split("\n").map((l) => l.replace(/\s+$/, ""));
     if (lines.length !== 2 || lines[1] !== "signed-by: Security") continue;
     const s = parseSafe(lines[0]);
@@ -41,21 +44,26 @@ export function signOf(noteText, pack, pin) {
 // ---- the offer: what the collector sends the Worker ----
 const FOLDER = /^~\/[A-Za-z0-9._][A-Za-z0-9._/-]{0,78}$/;
 const NUMS = (a) => Array.isArray(a) && a.length >= 1 && a.length <= 40 && a.every((n) => Number.isInteger(n) && n >= 1 && n <= 9999999) && new Set(a).size === a.length;
-const OFFER_KEYS = ["kind", "folder", "installed", "cards", ...SIGN_FIELDS];
-const WITHDRAW_KEYS = ["kind", "pack", "pin"];
+const OFFER_KEYS = ["kind", "folder", "installed", "cards", "kept", ...SIGN_FIELDS];
+// kept: the numbers of the packs whose deploy step ran here (their .done marker): the ask of such a pack is never called off by a later pack, because a step it carried (hooks, landing, probes) may not have run yet.
+const KEPT = (a, n) => Array.isArray(a) && a.length <= 20 && a.every((k) => Number.isInteger(k) && k >= 0 && k < n) && new Set(a).size === a.length;
+const WITHDRAW_KEYS = ["kind", "pack", "pin", "why"];
+export const WITHDRAW_WHY = { sign: "Security withdrew its sign of this pack.", changed: "A file of this pack changed after Security signed it." };
 export const packNumber = (pack) => Number(/^pc(\d{1,6})$/.exec(String(pack))?.[1]);
 
 // null, or { rule, detail } for an offer the Worker will not take. `kind` is "offer" or "withdraw". Details never echo a value the caller wrote: a field is named, never printed.
 export function packOfferRefusal(o, { on }) {
   const refuse = (rule, detail) => ({ rule, detail });
-  if (!on) return refuse("pack-offer-off", "the pack offer is switched off (the packOfferOn setting is 0)");
   if (!o || typeof o !== "object" || Array.isArray(o)) return refuse("pack-offer-shape", "an object");
   if (o.kind === "withdraw") {
     const extra = Object.keys(o).filter((k) => !WITHDRAW_KEYS.includes(k));
     if (extra.length) return refuse("pack-offer-shape", `a withdrawal has ${WITHDRAW_KEYS.join(", ")} and nothing else`);
     if (!/^pc\d{1,6}$/.test(o.pack ?? "") || !new RegExp(`^${H40}$`).test(o.pin ?? "")) return refuse("pack-offer-shape", "pack is pc<n>, pin is 40 lower-case hex");
+    if (o.why !== undefined && !Object.hasOwn(WITHDRAW_WHY, o.why)) return refuse("pack-offer-shape", "why is sign or changed");
     return null;
   }
+  // The setting gates what is OFFERED. A withdrawal (above) always goes through: switching the program off must never leave an ask open that Security has withdrawn.
+  if (!on) return refuse("pack-offer-off", "the pack offer is switched off (the packOfferOn setting is 0)");
   if (o.kind !== "offer") return refuse("pack-offer-shape", "kind is offer or withdraw");
   const extra = Object.keys(o).filter((k) => !OFFER_KEYS.includes(k));
   if (extra.length) return refuse("pack-offer-shape", `an offer has ${OFFER_KEYS.join(", ")} and nothing else`);
@@ -66,6 +74,7 @@ export function packOfferRefusal(o, { on }) {
   if (o.installed !== o.from) return refuse("pack-offer-not-from-installed", "the pack must be built from the pin that is installed now (from), so nothing an earlier pack carried is skipped");
   if (o.pin === o.from) return refuse("pack-offer-shape", "pin and from are the same commit: nothing to install");
   if (!NUMS(o.cards)) return refuse("pack-offer-shape", "cards is 1 to 40 different #C numbers");
+  if (!KEPT(o.kept, packNumber(o.pack))) return refuse("pack-offer-shape", "kept is up to 20 different pack numbers below this pack's");
   return null;
 }
 

@@ -2,7 +2,7 @@
 // Security signed (an Install Terminal ask asked by "Program"), calling off the program's own earlier install ask in the same write, or call off the open install ask of a pack whose sign was
 // withdrawn. It cannot answer, close or touch any other ask, card or thread. The rules that need only the offer are in pack-offer.mjs; this file reads and writes the store.
 import { createAsk, refuse } from "./board-store.mjs";
-import { packOfferRefusal, installTitle, installCommands, packNumber, PROGRAM } from "./pack-offer.mjs";
+import { packOfferRefusal, installTitle, installCommands, packNumber, PROGRAM, WITHDRAW_WHY } from "./pack-offer.mjs";
 import { KNOBS, knobFrom } from "./knobs.mjs";
 
 const ON = async (db) => {
@@ -22,23 +22,29 @@ export async function offerPack(db, now, offer) {
   if (offer.kind === "withdraw") {
     // The sign of that pack is withdrawn: its open ask, unanswered, is called off. An ask he has answered is never touched.
     const mine = open.filter((a) => titleNum(a.title) === packNumber(offer.pack) && !a.answered_at);
-    for (const a of mine) await db.prepare("UPDATE asks SET outdated_at = ?, outdated_by = ?, outdated_reason = ?, replaced_by = NULL WHERE id = ?").bind(now, PROGRAM, "Security withdrew its sign of this pack.", a.id).run();
+    for (const a of mine) await db.prepare("UPDATE asks SET outdated_at = ?, outdated_by = ?, outdated_reason = ?, replaced_by = NULL WHERE id = ?").bind(now, PROGRAM, WITHDRAW_WHY[offer.why ?? "sign"], a.id).run();
     return { ok: true, outdated: mine.map((a) => a.num) };
   }
   const commands = installCommands(offer), title = installTitle(offer), n = packNumber(offer.pack);
   // The same pack twice does nothing; an older pack than one already offered (answered or not) is refused; a pack with the same number but other hashes is refused too.
   const same = open.find((a) => titleNum(a.title) === n);
+  let made;
+  // An ask of this very pack with these very lines that someone already CLOSED (answered, or put away by Manager) is handled: it is not posted again every minute.
+  const closedBefore = (await db.prepare("SELECT body FROM asks WHERE asked_by = ? AND type = 'Terminal' AND closed_at IS NOT NULL AND title LIKE ?").bind(PROGRAM, `Install pack ${offer.pack} %`).all()).results;
+  if (!same && closedBefore.some((a) => { try { return JSON.stringify(JSON.parse(a.body)?.commands) === JSON.stringify(commands); } catch { return false; } })) return { ok: true, unchanged: true, closed: true, outdated: [] };
   if (same) {
     let have = null;
     try { have = JSON.parse(same.body)?.commands; } catch { /* a body that cannot be read is another pack */ }
-    if (JSON.stringify(have) === JSON.stringify(commands)) return { ok: true, unchanged: true, id: same.id, num: same.num };
-    return refuse(db, now, { rule: "pack-offer-same-number", detail: `pack ${offer.pack} is already offered with other hashes; a pack is replaced only by a higher number` }, null, PROGRAM);
+    if (JSON.stringify(have) !== JSON.stringify(commands)) return refuse(db, now, { rule: "pack-offer-same-number", detail: `pack ${offer.pack} is already offered with other hashes; a pack is replaced only by a higher number` }, null, PROGRAM);
+    made = { id: same.id, num: same.num, unchanged: true };
+  } else {
+    if (open.some((a) => titleNum(a.title) > n)) return refuse(db, now, { rule: "pack-offer-older", detail: `a higher pack than ${offer.pack} is already offered` }, null, PROGRAM);
+    // The new ask is written FIRST and the old ones are called off after: a failure between the two leaves two open asks, never none, and the next run (the same offer arrives again) finishes the second write.
+    made = await createAsk(db, now, { type: "Terminal", title, asked_by: PROGRAM, commands });
+    if (!made.ok) return made;
   }
-  if (open.some((a) => titleNum(a.title) > n)) return refuse(db, now, { rule: "pack-offer-older", detail: `a higher pack than ${offer.pack} is already offered` }, null, PROGRAM);
-  const made = await createAsk(db, now, { type: "Terminal", title, asked_by: PROGRAM, commands });
-  if (!made.ok) return made;
-  // The asks it replaces: the program's own, not yet answered. One ask stays open, so he always has one install that brings everything ready.
-  const old = open.filter((a) => !a.answered_at);
+  // The asks it replaces: the program's own, lower numbered, not yet answered, and not of a pack whose deploy step ran (its hooks, landing or probes step may still wait on him).
+  const old = open.filter((a) => !a.answered_at && titleNum(a.title) < n && !offer.kept.includes(titleNum(a.title)));
   for (const a of old) await db.prepare("UPDATE asks SET outdated_at = ?, outdated_by = ?, outdated_reason = ?, replaced_by = ? WHERE id = ?").bind(now, PROGRAM, `Replaced by pack ${offer.pack}, which carries everything this one did.`, made.num, a.id).run();
-  return { ok: true, id: made.id, num: made.num, outdated: old.map((a) => a.num) };
+  return { ok: true, id: made.id, num: made.num, ...(made.unchanged ? { unchanged: true } : {}), outdated: old.map((a) => a.num) };
 }
