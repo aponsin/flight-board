@@ -68,7 +68,7 @@ const pairs = (names) => names.flatMap((a, i) => names.slice(i).map((c) => [a, c
 // The rows: the tile label on the group's strip, the phase it draws, and the cards (product: a product card's track, whose Ship tile is the release).
 const ROWS = [
   { label: "Build", phase: "build", names: ["stuck", "working", "unknown", "ask", "wait (turn)", "wait (group)", "wait (land)", "wait (hold)", "queued", "afterwork (pack)", "afterwork (deploy)", "done"], card: (r) => ({ r }) },
-  { label: "Land", phase: "ship", names: ["stuck", "working", "unknown", "ask", "wait (turn)", "wait (land)", "queued", "future", "afterwork (pack)", "done"], card: (r) => ({ r }) },
+  { label: "Land", phase: "ship", names: ["stuck", "working", "unknown", "ask", "wait (turn)", "wait (land)", "queued", "future", "done"], card: (r) => ({ r }) }, // #C1475: a card that waits for its pack stands done at Land; its wait is the Pack tile's
   { label: "Pack", phase: "pack", names: ["stuck", "working", "ask", "wait (turn)", "queued", "future", "afterwork (pack)", "done"], card: (r) => ({ r }) },
   { label: "Install", phase: "install", names: ["stuck", "working", "unknown", "wait (turn)", "queued", "future", "afterwork (install)", "done"], card: (r) => ({ r }) },
   { label: "Ship", phase: "ship", product: true, names: ["stuck", "working", "wait (hold)", "queued", "future", "afterwork (deploy)", "done"], card: (r) => prod(r) },
@@ -140,7 +140,8 @@ test("the words: a pack number shows only when the cards in the winning tile agr
   const land = { r: at("wait (land)", "ship") };
   assert.match(draw([land, land]).group("Land").inner, /Queued/);
   const pk = { r: at("afterwork (pack)", "pack") };
-  assert.match(draw([pk, pk]).group("Pack").inner, /Queued<span class="sl"> for pack/, "Queued for pack on the Pack tile");
+  assert.match(draw([pk, pk]).group("Pack").inner, /<small class="rs">Queued<\/small>/, "Queued on the Pack tile, which names the wait (#C1475)");
+  assert.doesNotMatch(draw([pk, pk]).group("Pack").inner, /for pack/, "no 'for pack': the tile is the Pack's");
 });
 
 test("must still allow: a product group is never green, and one product card among board cards keeps the group from the owner's-install look", () => {

@@ -1,0 +1,1 @@
+- A card that has landed now shows Land green and the stripes on Pack ("Queued"), then Pack green and the green stripes on Install once its pack is cut; its "Live in" box says "Waits for pack" or "Waits for install" instead of counting down to a time nothing supports.

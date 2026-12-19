@@ -53,15 +53,16 @@ test("a landed card that is not deployed reads its wait, not blue", () => {
   assert.match(t.title, /landed on main, not deployed yet/);
   assert.match(h, /Queued for Release&#39;s ship|Queued for Release's ship/, "the status word too");
   const inst = html(withReading({ ...base, phase: "ship", repo: "Flight-Board" }, { phase: "ship", state: "waiting", wait: "install", with: "Owner", pack: "pc111" }));
-  assert.equal(tile(inst, "Land").cls, "step waits rel", "the owner's install is the green tile (a board card's Ship tile is called Land)");
+  assert.equal(tile(inst, "Install").cls, "step waits rel", "the owner's install is the green Install tile (#C1475: it was Land's, a board card's Ship tile)");
+  assert.match(tile(inst, "Land").cls, /^step done/, "and Land stands done");
   assert.match(inst, /pc111/, "it names the pack");
   assert.match(inst, /Waiting for install/);
 });
 
 // #C1300: green is only the owner's install, and only a board card has one; a reading that said install for a product card would still draw the yellow tile.
 test("a product card is never the green tile, even if its reading said install", () => {
-  const h = html(withReading({ ...base, phase: "ship", repo: "Platform" }, { phase: "ship", state: "waiting", wait: "install", with: "Owner" })), t = tile(h, "Ship");
-  assert.equal(t.cls, "step waits proc");
+  const h = html(withReading({ ...base, phase: "ship", repo: "Platform" }, { phase: "ship", state: "waiting", wait: "install", with: "Owner" }));
+  assert.doesNotMatch(h, /class="step waits rel"/, "no green tile anywhere on a product card's track (it has no Install tile)");
 });
 
 test("a paused card is never blue, whatever the reading or the steps say", () => {

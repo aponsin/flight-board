@@ -109,7 +109,8 @@ test("groupReading: a closed member counts as done and never holds a tile, the p
   const closedStuck = r("checker", "rework", null, { closed: true, closedAt: 1 });
   const g = groupReading([closedStuck, r("ship", "waiting", "pack")]);
   assert.equal(g.tiles.checker, "done", "the open card is past Checker; the closed card's old reading does not hold it");
-  assert.equal(g.tiles.ship, "afterwork", "the open card's own tile at ship");
+  assert.equal(g.tiles.ship, "done", "the open card waits for its pack, so it stands done at Land (#C1475)");
+  assert.equal(g.tiles.pack, "afterwork", "and its own tile is the Pack's");
   assert.equal(g.phase, "ship", "the phase is the open card's");
   assert.equal(g.count, 2); assert.equal(g.done, 1, "the closed card is a done member");
   assert.equal(g.state, "waiting", "the lead is the open card");

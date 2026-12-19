@@ -25,8 +25,9 @@ test("the rule's repository test says what repoKind says, for board and product 
 
 const fill = async (db) => {
   const T = 1_800_000_000_000;
-  for (const [id, repo, done] of [["prod", "gadgets-app", T], ["prodopen", "widgets", null], ["boardc", "flight-board", null], ["noword", null, null]]) {
-    await db.prepare("INSERT INTO cards (id, title, owner_role, repo, num, created_at, updated_at, done_at) VALUES (?, ?, 'Builder', ?, ?, ?, ?, ?)").bind(id, id, repo, 9000 + Math.floor(Math.random() * 900), T, T, done).run();
+  // Fixed card numbers (Security, 2026-12-18): random ones sometimes matched and broke UNIQUE cards.num.
+  for (const [k, [id, repo, done]] of [["prod", "gadgets-app", T], ["prodopen", "widgets", null], ["boardc", "flight-board", null], ["noword", null, null]].entries()) {
+    await db.prepare("INSERT INTO cards (id, title, owner_role, repo, num, created_at, updated_at, done_at) VALUES (?, ?, 'Builder', ?, ?, ?, ?, ?)").bind(id, id, repo, 9001 + k, T, T, done).run();
   }
   const ph = (id, phase, kind, at, wait, source, who = "owner") => db.prepare("INSERT INTO phase_history (card_id, phase, kind, at, who, source, wait) VALUES (?, ?, ?, ?, ?, ?, ?)").bind(id, phase, kind, at, who, source, wait).run();
   await ph("prod", "ship", "start", T + 1, "install", "evidence"); await ph("prod", "ship", "end", T + 2, "install", "evidence");

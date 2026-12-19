@@ -31,27 +31,30 @@ const cards = (over = {}) => ids.map((id, k) => raw(id, k + 1, over));
 test("the screenshot: three cards green at Land, waiting for install, give a green Land tile on the group with the cards' own label", () => {
   const r = { phase: "ship", state: "waiting", wait: "install", with: null, pack: "pc123" };
   const { group, card } = board(cards(), all(r));
-  const g = tiles(groupTrack(group())).Land, c = tiles(card("a")).Land;
-  assert.ok(g && c, "both Land tiles drawn");
-  assert.equal(c[0], "step waits rel", "the card's Land tile is the owner's install look");
-  assert.equal(g[0], c[0], "the group's Land tile has the card's classes");
+  const g = tiles(groupTrack(group())).Install, c = tiles(card("a")).Install;
+  assert.ok(g && c, "both Install tiles drawn");
+  assert.equal(tiles(groupTrack(group())).Land[0], "step done", "#C1475: Land stands done on the group, as on the cards");
+  assert.equal(c[0], "step waits rel", "the card's Install tile is the owner's install look (#C1475: it was Land's)");
+  assert.equal(g[0], c[0], "the group's Install tile has the card's classes");
   assert.match(g[1], /pc123<span class="sl"> · [^<]+<\/span>/);
   assert.equal(g[1], c[1], "and the card's words");
 });
 
 test("the same wait at Pack and at Install: the group tile is the card's at each", () => {
-  for (const [phase, label] of [["pack", "Pack"], ["install", "Install"]]) {
+  for (const phase of ["ship", "pack", "install"]) { // #C1475: the install wait is the Install tile's whichever phase the probe holds the card at
+    const label = "Install";
     const { group, card } = board(cards({ phase }), all({ phase, state: "waiting", wait: "install", with: null, pack: "pc124" }));
     const g = tiles(groupTrack(group()))[label], c = tiles(card("a"))[label];
-    assert.equal(g[0], "step waits rel", `${label}: green`);
-    assert.deepEqual(g, c, `${label}: the card's tile`);
+    assert.equal(g[0], "step waits rel", `${phase}: ${label} green`);
+    assert.deepEqual(g, c, `${phase}: the card's tile`);
   }
 });
 
 test("cards that differ keep the group from being green: an install wait and a pack wait, or one product card, give the plain wait", () => {
   const install = { phase: "ship", state: "waiting", wait: "install", with: null, pack: "pc124" }, pack = { phase: "ship", state: "waiting", wait: "pack", with: null };
   const mixed = board(cards().slice(0, 2), { a: install, b: pack }).group();
-  assert.equal(tiles(groupTrack(mixed)).Land[0], "step waits proc");
+  assert.equal(tiles(groupTrack(mixed)).Pack[0], "step waits proc", "#C1475: the pack wait is the Pack tile's, and it comes first");
+  assert.doesNotMatch(groupTrack(mixed), /waits rel/, "no green: one card has no pack");
   const product = board([raw("a", 1), raw("b", 2, { repo: "Platform" })], { a: install, b: { phase: "ship", state: "waiting", wait: "deploy", with: null } }).group();
   assert.doesNotMatch(groupTrack(product), /waits rel/);
 });

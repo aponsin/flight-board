@@ -29,10 +29,14 @@ export function tileOf(r) {
   if (r.wait === "pack" || r.wait === "install" || r.wait === "deploy") return "afterwork";
   return "wait"; // turn, group, land, hold, and a card sent back (it waits for its owner)
 }
+// #C1475 (the owner, #T2340: "why aren't things landing?"): a board card that is on main and waits for its pack, or for his install, is at the Pack tile, or the Install tile, of the strip: Land is
+// done, Pack is yellow "Queued" while no pack is cut, and once it is cut Pack is done and Install is the green stripes. The reading's `phase` stays as it is, "ship" (the dispatch, "who is on what" and the
+// slow clock read it); only the tiles move. Only a card that waits: a card a session or CI is working on (Release's ship run) keeps its blinking Land tile.
+export function tilePhase(r) { return r && r.state === "waiting" && (r.wait === "pack" || r.wait === "install") && (r.phase === "ship" || r.phase === "pack" || r.phase === "install") ? r.wait : r?.phase; }
 export function tileAt(r, phase) {
   if (r?.state === "done") return "done";
-  const here = STRIP.indexOf(r?.phase), at = STRIP.indexOf(phase);
-  if (here < 0 || at < 0) return phase === r?.phase ? tileOf(r) : "future";
+  const p = tilePhase(r), here = STRIP.indexOf(p), at = STRIP.indexOf(phase);
+  if (here < 0 || at < 0) return phase === p ? tileOf(r) : "future";
   return at < here ? "done" : at === here ? tileOf(r) : "future";
 }
 const rank = (tile) => TILE_ORDER.indexOf(tile);

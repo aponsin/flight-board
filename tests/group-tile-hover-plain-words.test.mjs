@@ -35,9 +35,15 @@ test("Designer's two cases: one card waiting for install among three reads 'wait
 
 test("two afterwork cards on different waits (pack, install) among three read 'waiting for pack or install', not one wait's words (Checker 2's F1)", () => {
   const working = { phase: "live", state: "done", wait: null, with: null };
-  const pack ={ phase: "install", state: "waiting", wait: "pack", with: null }, install = { phase: "install", state: "waiting", wait: "install", with: null, pack: "pc125" };
-  const a = counted(group(cards, { a: pack, b: install, c: working })).find((x) => x.label === "Install");
+  // #C1475: at Pack and Install a pack wait and an install wait are on different tiles; two afterwork waits meet on one tile only at a phase that cannot hold them (a reading at build), which still reads together.
+  const pack ={ phase: "build", state: "waiting", wait: "pack", with: null }, install = { phase: "build", state: "waiting", wait: "install", with: null, pack: "pc125" };
+  const a = counted(group(cards, { a: pack, b: install, c: working })).find((x) => x.label === "Build");
   assert.deepEqual(a && [a.n, a.phrase], [2, "waiting for pack or install"], "2 of 3 cards waiting for pack or install");
+  const p2 = { phase: "ship", state: "waiting", wait: "pack", with: null }, i2 = { phase: "ship", state: "waiting", wait: "install", with: null, pack: "pc125" };
+  const g2 = counted(group(cards, { a: p2, b: i2, c: working }));
+  const at = (l) => { const x = g2.find((y) => y.label === l); return x && [x.n, x.phrase]; };
+  assert.deepEqual(at("Pack"), [1, "waiting for pack"], "the pack wait is the Pack tile's");
+  assert.deepEqual(at("Install"), [1, "not started yet"], "and the Install tile is not reached by the card that still waits for its pack");
 });
 
 const PHASES = ["build", "test", "language", "design", "checker", "security", "ship", "pack", "install", "live"];

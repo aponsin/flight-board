@@ -13,7 +13,8 @@ const draw = (cardExtra = {}, reading = {}, host = "store") => drawPage({ initia
 // #C1300: with no pack yet the landed card waits on the normal process (yellow, "Queued for pack"); the install is the owner's only once the pack is cut.
 test("a landed card with no pack yet says 'Queued for pack' on the yellow stripes, not the install's green", () => {
   const html = draw({}, { phase: "pack", state: "waiting", wait: "pack" });
-  assert.match(html, /Queued<span class="sl"> for pack<\/span>/);
+  assert.match(html, /<div class="step waits proc" title="Pack[^"]*">Pack<small class="rs">Queued<\/small>/, "the word is on the Pack tile (#C1475)");
+  assert.match(html, /<div class="step done[^"]*" title="Land[^"]*">/, "Land is done (#C1475)");
   assert.equal(/'s install<\/span>/.test(html), false);
   assert.match(html, /<div class="step waits proc" title="Pack/);
   assert.equal(/class="step waits rel"/.test(html), false);
