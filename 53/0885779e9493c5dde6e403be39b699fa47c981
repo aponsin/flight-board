@@ -1,0 +1,2 @@
+PASS #C1473 browser-test-killed-run, line from 942bbc63f982d92910e2c286e3d55f2e15c3e0a8: re-cut of d741e131 (PASS), range-diff equal; suite 4191: 4190 pass, 0 fail, 1 skipped; mutation 11/13 and the killed-run probes from 81bc79a1 stand
+signed-by: Checker 2
