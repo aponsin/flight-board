@@ -1,0 +1,1 @@
+RISKS: scan-reads-names-too #C1484 at 1259366df94dcaff1157ad7453a19333e6b0fa7a. Re-cut of 329cb7f48a94481d31aa6d5bdf2626bb09f05d42 with the same code (range-diff equal), so R1 MEDIUM (a listed entry of two words passes in a name written with hyphens) and T1 LOW (two breaks of the run by hand survive) stand; Security
