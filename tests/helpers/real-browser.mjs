@@ -7,6 +7,7 @@ import { existsSync, mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { rmTemp } from "../harness.mjs";
+import { guardBrowser } from "./browser-guard.mjs";
 import { buildPage } from "../../scripts/build-page.mjs";
 
 const TEMPLATE = readFileSync(new URL("../../page/board.template.html", import.meta.url), "utf8");
@@ -78,6 +79,8 @@ export async function startBrowser({ binary = findBrowser(), portWaitMs = 20000,
   const dir = given ?? mkdtempSync(join(tmpdir(), "rb-"));
   const child = spawn(binary, ["--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check", "--disable-extensions", "--disable-background-networking",
     "--remote-debugging-port=0", `--user-data-dir=${dir}`, "about:blank"], { stdio: "ignore" });
+  // #C1473: if this test process is killed before stop() runs, a guard of its own stops this browser and removes its folder.
+  guardBrowser({ pid: child.pid, dir });
   const exited = new Promise((r) => child.once("exit", r));
   let cdp = null, server = null;
   // Stops everything started so far: the socket, the browser (killed if it will not end), the page server, the profile folder.

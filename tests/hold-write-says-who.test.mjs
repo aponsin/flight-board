@@ -303,3 +303,17 @@ test("heldFromRole is gone: nothing exports an unused twin of the dispatch's rea
   const rules = await import("../worker/board-rules.mjs");
   assert.equal("heldFromRole" in rules, false);
 });
+
+// #C1473 (the one mutant of #C1470 that lived): the pause comes in the SAME write as the waiting_on, so the stored row is not paused yet; the line reads the write's own paused.
+test("a write that sets paused and waiting_on together says every role is held because the card is paused", async () => {
+  const { db } = await mk();
+  const stored = await db.prepare("SELECT paused FROM cards WHERE id = 'hold-card'").first();
+  assert.equal(stored.paused ?? 0, 0, "not paused before the write");
+  const r = await updateCard(db, T, "Manager", { id: "hold-card", waiting_on: "Checker: Full review", paused: true, next_note: "paused with the hold" });
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.match(r.hold, /every role, Boardsmith and Checker included, because the card is paused/);
+  // and lifting the pause in the write that sets the words drops it from the line
+  const back = await updateCard(db, T, "Manager", { id: "hold-card", waiting_on: "Checker: Full review", paused: false });
+  assert.equal(back.ok, true, JSON.stringify(back));
+  assert.doesNotMatch(back.hold, /because the card is paused/);
+});
