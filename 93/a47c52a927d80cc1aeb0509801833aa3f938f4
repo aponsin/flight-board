@@ -1,0 +1,2 @@
+PASS #C1479 ready-checks-every-commit, line from e138315d2338c9409cee46b742a3d702aaf21f39: re-cut, same change as 12324814b2ddc769d3ac5cafd41360876af0ca87 (range-diff equal, the empty first commit dropped); real pre-push hook and READY probe repeated; suite 4213: 4212 pass, 0 fail, 1 skipped; mutation 12/13 on 12324814
+signed-by: Checker 2
