@@ -1,0 +1,2 @@
+PASS #C1475 landed-card-land-green, line from 6390f242d73a38a3c988ae54fddd1092ecb79dc6: suite 4180: 4179 pass, 0 fail, 1 skipped; mutation 18/21 (B4 blocked card, B7 no time in the hover, C2 closed member of a group survive; B7 and C2 behave right in my probe); 17 cards and groups drawn from the real Worker reading. INFO: a paused landed card's ring moves from Land to Pack, the docs say it draws as before
+signed-by: Checker 2
