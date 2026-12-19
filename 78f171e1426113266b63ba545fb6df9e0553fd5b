@@ -1,0 +1,1 @@
+LOOK-OK #C1471 78f171e1, by diff on c05f8b5c (rendered and pressed there): only how the page marks its own folds changed, so a slow draw is not taken as his reading. No markup, style, row order or press guard change. Not rendered again.
