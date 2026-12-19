@@ -1,0 +1,2 @@
+PASS #C1477 pack-offer-follow-ups, line from f6c4f1bdb96f1067b6c85a73ac4c062105b87fd9: F1 and F2 fixed, checked through the real job and store; suite 4208: 4207 pass, 0 fail, 1 skipped; mutation 27/28 (D10 unreadable-but-present settings file untested). LOW, not blocking: of 23 git reads failed one at a time, one still swaps the open ask, rev-parse of the hooks' own commit
+signed-by: Checker 2
