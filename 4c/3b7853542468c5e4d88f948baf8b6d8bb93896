@@ -1,0 +1,2 @@
+FINDINGS #C1477: F1 MEDIUM and F2 LOW of ee87dfb0 stand, its store and collector code is unchanged and my probe gives the same result: one failed git read or one unreadable settings.json swaps the owner's open install ask twice; an answered old ask leaves the corrected one open. Suite not run on this tip
+signed-by: Checker 2
