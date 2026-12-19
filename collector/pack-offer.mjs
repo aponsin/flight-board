@@ -211,7 +211,7 @@ export function recordCalledOff(folder, w) {
   try { const l = [...readCalledOff(folder), `${w.pack}:${w.pin}`]; writeFileSync(join(folder, CALLED_OFF_FILE), JSON.stringify([...new Set(l)].slice(-200)), { mode: 0o600 }); } catch { /* it is posted again next run */ }
 }
 
-// A read that fails (git or the notes fetch down: no note was seen at all) decides nothing, so it is tried again on every run; one that keeps failing for READ_FAIL_WAKE_MS wakes Boardsmith
+// A read that fails (git cannot read the local notes ref: no note was seen at all) decides nothing; a failing notes FETCH is not a failed read (#C1477: readNote reads the local ref, so the notes already held stay and are used), so it is tried again on every run; one that keeps failing for READ_FAIL_WAKE_MS wakes Boardsmith
 // (pseudo-card pack-read-<pack>), so a pack is never silently stuck. The first failure's time is kept in the pack folder and removed at the first good read.
 export const READ_FAIL_WAKE_MS = 30 * 60e3, READ_FAIL_FILE = "pack-read-failed.json";
 export function trackReadFailure(folder, failed, now = Date.now()) {

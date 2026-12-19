@@ -314,3 +314,72 @@ test("Security's spellings: only the tool's exact SAFE is safe; every other note
   assert.equal(signOf(`${safeLine({ ...SIGN, pack: "pc156" })}\nsigned-by: Security`, "pc155", pin).state, "none");
   assert.equal(S(`${unsafeOf("pc15", pin)}`), "none", "no block about this pack");
 });
+
+// #C1477 (Checker 2's F15): whether the app must be restarted can change while the same pack is offered (the owner runs or skips a hooks step, so the commit the hooks run moves). The comparison that says
+// "this is the same pack" leaves those two lines out: a change in them is a correction of the open ask, once, never a refusal and never a moment with no install ask.
+test("an open offer whose restart need changes is corrected once, in both directions; nothing changed writes nothing; the hashes still decide the pack (#C1477, Checker 2 F15)", async () => {
+  const db = await board();
+  const first = await offerPack(db, T, offer({ restart: false, hooks: h("5") }));
+  assert.equal(first.ok, true, JSON.stringify(first));
+  const lines = async () => JSON.parse((await open(db))[0].body).commands;
+  assert.match((await lines()).join("\n"), /No restart needed/);
+  // nothing changed: nothing written
+  const same = await offerPack(db, T + MIN, offer({ restart: false, hooks: h("5") }));
+  assert.equal(same.unchanged, true);
+  assert.equal((await all(db)).length, 1);
+  // no -> yes: a new ask of the same pack carries the restart words, the old one is called off and linked, one open ask all the while
+  const yes = await offerPack(db, T + 2 * MIN, offer({ restart: true, hooks: h("5") }));
+  assert.equal(yes.ok, true, JSON.stringify(yes));
+  assert.equal(yes.unchanged, undefined, "a new ask");
+  assert.deepEqual(yes.corrected, [first.num]);
+  assert.equal((await open(db)).length, 1);
+  assert.match((await lines()).join("\n"), /Now quit the app and open it again/);
+  assert.doesNotMatch((await lines()).join("\n"), /No restart needed/);
+  const rows = await all(db);
+  assert.equal(rows[0].outdated_by, "Program");
+  assert.equal(rows[0].replaced_by, yes.num);
+  assert.match(rows[0].outdated_reason, /restart/);
+  // the same words again: nothing written
+  const again = await offerPack(db, T + 3 * MIN, offer({ restart: true, hooks: h("5") }));
+  assert.equal(again.unchanged, true);
+  assert.equal((await all(db)).length, 2);
+  // yes -> no
+  const no = await offerPack(db, T + 4 * MIN, offer({ restart: false, hooks: h("5") }));
+  assert.equal(no.ok, true);
+  assert.deepEqual(no.corrected, [yes.num]);
+  assert.equal((await open(db)).length, 1);
+  assert.match((await lines()).join("\n"), /No restart needed/);
+  // other hashes of the same pack are still refused, whatever the restart words
+  assert.equal(rule(await offerPack(db, T + 5 * MIN, offer({ restart: true, hooks: h("6") }))), "pack-offer-same-number");
+  assert.equal((await open(db)).length, 1);
+});
+
+test("a correction whose second write fails leaves two open asks, never none, and the next run calls the wrong one off; an answered ask is not undone; a closed one is not posted again for words alone (#C1477)", async () => {
+  const db = await board();
+  const a = await offerPack(db, T, offer({ restart: false, hooks: h("5") }));
+  let fail = true;
+  const flaky = { ...db, prepare: (sql) => { const st = db.prepare(sql); return /^UPDATE asks SET outdated_at/.test(sql) && fail ? { ...st, bind: (...x) => ({ ...st.bind(...x), run: async () => { throw new Error("D1 went away"); } }) } : st; } };
+  const next = offer({ restart: true, hooks: h("5") });
+  await assert.rejects(() => offerPack(flaky, T + MIN, next), /D1 went away/);
+  assert.equal((await open(db)).length, 2, "the corrected ask is there and the old one stands: he has an install ask, never none");
+  fail = false;
+  const again = await offerPack(flaky, T + 2 * MIN, next);
+  assert.equal(again.ok, true);
+  assert.equal(again.unchanged, true, "the corrected ask is not written twice");
+  assert.deepEqual(again.corrected, [a.num]);
+  assert.equal((await open(db)).length, 1);
+  // he answered it: the words changing later never undoes his answer or posts another ask
+  const only = (await open(db))[0];
+  await answerAsk(db, T + 3 * MIN, "owner", { id: only.id, answer: "Done" });
+  const late = await offerPack(db, T + 4 * MIN, offer({ restart: false, hooks: h("5") }));
+  assert.equal(late.unchanged, true, JSON.stringify(late));
+  assert.equal((await all(db)).length, 2);
+  assert.equal((await all(db)).at(-1).outdated_at, null, "his answered ask stands");
+  // a closed ask of this pack: the other restart words do not post it again
+  const db2 = await board();
+  const c = await offerPack(db2, T, offer({ restart: false, hooks: h("5") }));
+  await db2.prepare("UPDATE asks SET closed_at = ? WHERE id = ?").bind(T + MIN, c.id).run();
+  const closed = await offerPack(db2, T + 2 * MIN, offer({ restart: true, hooks: h("5") }));
+  assert.deepEqual([closed.ok, closed.unchanged, closed.closed], [true, true, true]);
+  assert.equal((await all(db2)).length, 1);
+});
