@@ -1,0 +1,2 @@
+PASS #C1479 ready-checks-every-commit, line from f6c4f1bdb96f1067b6c85a73ac4c062105b87fd9: refusals and allow list checked through the real pre-push hook and READY command; suite 4202: 4201 pass, 0 fail, 1 skipped; mutation 12/13 (B4 survives, INFO: no test that a branch whose name ends in main is read)
+signed-by: Checker 2
