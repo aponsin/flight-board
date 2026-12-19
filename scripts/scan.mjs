@@ -50,6 +50,17 @@ export function scanText(text, words) {
   return hits;
 }
 
+// #C1484 (scan-reads-names-too): a NAME (the path of a file a commit adds or renames, a branch or tag ref) is read by the same rules as a line of text: scanText, the same list
+// and the same patterns, never a second copy. What comes back says only WHICH check found something ("a listed word", "an email address", ...), never the word or the name.
+// A name is read twice: as it is, and with its separators (/ . _) as spaces, because the phone rule ends at a full stop (a sentence's) and a file called 3034431079.md would slip past it.
+export const nameChecks = (name, words) => [...new Set([String(name), String(name).replace(/[/._]/g, " ")].flatMap((n) => scanText(n, words).map((h) => h.what.replace(/ \(.*\)$/, ""))))];
+// Hits in the names of the refs a push sends. [{ where, line, what }]
+export function scanRefNames(refs, words) {
+  const hits = [];
+  for (const ref of refs) for (const c of nameChecks(ref, words)) hits.push({ where: `a ${/^refs\/tags\//.test(ref) ? "tag" : "branch"} name`, line: 0, what: `${c} in a ref name (not repeated here: rename the ${/^refs\/tags\//.test(ref) ? "tag" : "branch"})` });
+  return hits;
+}
+
 export function readWords(path) {
   return readFileSync(path, "utf8").split("\n").map((w) => w.trim().toLowerCase()).filter((w) => w && !w.startsWith("#"));
 }
@@ -59,16 +70,18 @@ export function readWords(path) {
 // private one already has), and the annotated tags it pushes. { commits, tags }
 export function pushed(stdin, git, remoteName) {
   const zero = /^0+$/;
-  const commits = new Set(), tags = new Set();
+  const commits = new Set(), tags = new Set(), refs = new Set();
   for (const line of String(stdin).split("\n")) {
-    const [, local, , remote] = line.trim().split(/\s+/);
-    if (!local || zero.test(local)) continue; // a deleted ref sends nothing
+    const [localRef, local, remoteRef, remote] = line.trim().split(/\s+/);
+    if (!local || zero.test(local)) continue; // a deleted ref sends nothing: its name is not read either
+    if (remoteRef) refs.add(remoteRef); // the name the remote will hold (the local name too, when it differs: it is what the builder typed)
+    if (localRef && localRef !== remoteRef) refs.add(localRef);
     if (git(["cat-file", "-t", local]).trim() === "tag") tags.add(local);
     const not = remoteName ? [`--remotes=${remoteName}`] : ["--remotes"];
     const range = !remote || zero.test(remote) ? [local, "--not", ...not] : [`${remote}..${local}`];
     for (const c of git(["rev-list", ...range]).split("\n").filter(Boolean)) commits.add(c);
   }
-  return { commits: [...commits], tags: [...tags] };
+  return { commits: [...commits], tags: [...tags], refs: [...refs] };
 }
 export const pushedCommits = (stdin, git, remoteName) => pushed(stdin, git, remoteName).commits;
 
@@ -78,10 +91,14 @@ export function scanCommit(commit, words, git) {
   const hits = [];
   const paths = [...new Set(git(["diff-tree", "-r", "-m", "--root", "--no-commit-id", "--name-only", "--diff-filter=ACMRT", "-z", commit]).split("\0").filter(Boolean))];
   for (const path of paths) {
-    if (neverCommit(path)) { hits.push({ where: `${commit.slice(0, 8)}:${path}`, line: 0, what: "a private settings file (it never goes in the repository)" }); continue; }
+    // #C1484: the NAME of a file the commit adds, changes or renames to (a deletion is not listed). The hit does not repeat the path.
+    const named = nameChecks(path, words);
+    const at = named.length ? `${commit.slice(0, 8)} (a file name)` : `${commit.slice(0, 8)}:${path}`; // a path that holds a listed word is never printed, by any hit
+    for (const c of named) hits.push({ where: `${commit.slice(0, 8)} (a file name)`, line: 0, what: `${c} in a file name (not repeated here: rename the file, in every commit of the push)` });
+    if (neverCommit(path)) { hits.push({ where: at, line: 0, what: "a private settings file (it never goes in the repository)" }); continue; }
     const text = git(["cat-file", "blob", `${commit}:${path}`]);
     if (text.includes("\0")) continue;
-    for (const h of scanText(text, words)) hits.push({ where: `${commit.slice(0, 8)}:${path}`, ...h });
+    for (const h of scanText(text, words)) hits.push({ where: at, ...h });
   }
   for (const h of scanText(git(["log", "-1", "--format=%B%n%an <%ae>%n%cn <%ce>", commit]), words)) hits.push({ where: `${commit.slice(0, 8)} (message, author)`, ...h });
   return hits;
@@ -112,9 +129,10 @@ if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToP
   if (process.argv.includes("--pre-push")) {
     // git gives the hook the remote's name first; the range is against that remote's refs only.
     const remote = process.argv[process.argv.indexOf("--pre-push") + 1];
-    const { commits, tags } = pushed(readFileSync(0, "utf8"), git, remote && !remote.startsWith("-") ? remote : null);
+    const { commits, tags, refs } = pushed(readFileSync(0, "utf8"), git, remote && !remote.startsWith("-") ? remote : null);
     for (const c of commits) hits.push(...scanCommit(c, words, git));
     for (const t of tags) hits.push(...scanTag(t, words, git));
+    hits.push(...scanRefNames(refs, words));
     what = `${commits.length} pushed commit(s) and ${tags.length} tag(s)`;
   } else if (process.argv.includes("--all")) {
     // Before the repository goes public: every commit it has ever had.
@@ -122,16 +140,21 @@ if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToP
     const tags = git(["for-each-ref", "--format=%(objectname) %(objecttype)", "refs/tags"]).split("\n").filter((l) => l.endsWith(" tag")).map((l) => l.split(" ")[0]);
     for (const c of commits) hits.push(...scanCommit(c, words, git));
     for (const t of tags) hits.push(...scanTag(t, words, git));
+    hits.push(...scanRefNames(git(["for-each-ref", "--format=%(refname)"]).split("\n").filter(Boolean), words));
     what = `all ${commits.length} commit(s) and ${tags.length} tag(s)`;
   } else {
     const files = git(["ls-tree", "-r", "-z", "--name-only", "HEAD"]).split("\0").filter(Boolean);
     for (const f of files) {
-      if (neverCommit(f)) { hits.push({ where: f, line: 0, what: "a private settings file (it never goes in the repository)" }); continue; }
+      const named = nameChecks(f, words);
+      const at = named.length ? "a file name" : f;
+      for (const c of named) hits.push({ where: "a file name", line: 0, what: `${c} in a file name (not repeated here)` });
+      if (neverCommit(f)) { hits.push({ where: at, line: 0, what: "a private settings file (it never goes in the repository)" }); continue; }
       const text = git(["cat-file", "blob", `HEAD:${f}`]);
-      if (!text.includes("\0")) for (const h of scanText(text, words)) hits.push({ where: f, ...h });
+      if (!text.includes("\0")) for (const h of scanText(text, words)) hits.push({ where: at, ...h });
     }
     const unpushed = git(["rev-list", "HEAD", "--not", "--remotes"]).split("\n").filter(Boolean);
     for (const c of unpushed) hits.push(...scanCommit(c, words, git));
+    hits.push(...scanRefNames(git(["for-each-ref", "--format=%(refname)", "refs/heads", "refs/tags"]).split("\n").filter(Boolean), words));
     what = `HEAD's ${files.length} files and ${unpushed.length} unpushed commit(s)`;
   }
   for (const h of hits) console.error(`${h.where}:${h.line}: ${h.what}`);
