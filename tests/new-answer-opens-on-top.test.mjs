@@ -158,6 +158,26 @@ describe("a new answer in a thread of his", { skip: SKIP, timeout: 180000 }, () 
       await page.close();
     });
 
+    test(`${name} width: a slow draw never turns the page's own fold into his reading: no clock decides it (Checker 2's F7)`, async () => {
+      const page = await browser.open({ width, height, seed });
+      await page.waitFor(`document.querySelector('#waiting details[data-id="t900"]')`, "the first draw");
+      const a1 = Date.now();
+      await feedMessages(page, [answer(1, "t-100", a1)]);
+      await page.waitFor(`document.querySelector('#waiting details[data-id="th-t-100"]')&&document.querySelector('#waiting details[data-id="th-t-100"]').open`, "the answer drawn open");
+      await new Promise((r) => setTimeout(r, 60));
+      await page.eval(`(()=>{const x=document.querySelector('#waiting details[data-id="th-t-100"] textarea');x.focus();x.value="typing";x.dispatchEvent(new Event("input",{bubbles:true}))})()`);
+      const a2 = Date.now() + 200;
+      await feedMessages(page, [answer(1, "t-100", a1), answer(2, "t-100", a2)]);
+      await page.waitFor(`threadOf("t-100").some(m=>m.text==="answer 2")`, "the second answer in the data");
+      // The send folds the row; the rest of this same task takes 600 ms (a slow phone), so the fold's event comes late.
+      await page.eval(`(()=>{markSending("t-100");const t=Date.now();while(Date.now()-t<600){}})()`);
+      await new Promise((r) => setTimeout(r, 200));
+      await page.eval(`applySending(Date.now()+SENDING_MAX+1)`);
+      assert.equal(await page.eval(`newReplies("t-100").length`), 1, "the answer he never saw is still new after a slow draw");
+      assert.equal(await page.eval(`seenAt("t-100")`), a1, "read only up to what was drawn");
+      await page.close();
+    });
+
     test(`${name} width: a failed send reads nothing (the fold the send makes is not his reading), a held row is read only to what was drawn, a thread he opens by hand is read (Checker 2 F2, F4, F5)`, async () => {
       const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       const page = await browser.open({ width, height, seed });

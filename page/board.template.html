@@ -2036,7 +2036,7 @@ const folds=new Map();
 const foldKey=d=>String(d.dataset.id||"").replace(/^i?th-/,"");
 document.addEventListener("toggle",e=>{const d=e.target;if(d&&d.tagName==="DETAILS"&&d.dataset&&d.dataset.id){const k=foldKey(d);folds.set(k,d.open);
   // a card's thread marks itself read when folded, as before; #C1471: so does any other row of his queue that he folds with a new reply in it, read up to what was drawn in it (drawnTo), so a row the page shuts itself, or an answer that was never on screen, is not read as seen
-  const byPage=Date.now()-(d._pageFold||0)<250;d._pageFold=0;
+  const byPage=d._pageFold===d.open;d._pageFold=null;
   if(!d.open&&!byPage&&(d.classList&&d.classList.contains("i-thread")||newReplies(k).length))threadRead(k,!(d.classList&&d.classList.contains("i-thread")),d)}},true);
 // #C1266 (the owner: he writes in a card's thread, moves on, and misses the reply): the replies a card's thread holds that he has not read are "new": a pill on the card's
 // title line, and a soft background and a "new" tag on each of them. They stop being new when he collapses the thread (a toggle to closed). Which replies he has read is
@@ -2088,10 +2088,10 @@ document.addEventListener("click",e=>{const b=e.target&&e.target.closest&&e.targ
 function markSending(id,now=Date.now()){if(!id)return;sending.set(id,now);folds.set(id,false);
   // what was on screen when he sent: read once the send has gone (applySending); a later word, the answer that ends the sending among them, is not covered
   if(!String(id).startsWith("b:")&&drawnTo(id))sentRead.set(id,drawnTo(id));
-  document.querySelectorAll("details[data-id]").forEach(d=>{if(foldKey(d)===id&&d.open){d._pageFold=Date.now();d.open=false}});applySending(now)}
+  document.querySelectorAll("details[data-id]").forEach(d=>{if(foldKey(d)===id&&d.open){d._pageFold=false;d.open=false}});applySending(now)}
 // A write that failed (Checker 2's F2): the thread opens again, so its "Not saved" line and the text put back in its box are in sight, and it is not mistaken for sent.
 function clearSending(id,reopen=false){sending.delete(id);sentRead.delete(id);
-  if(reopen){folds.set(id,true);document.querySelectorAll("details[data-id]").forEach(d=>{if(foldKey(d)===id&&!d.open){d._pageFold=Date.now();d.open=true}})}
+  if(reopen){folds.set(id,true);document.querySelectorAll("details[data-id]").forEach(d=>{if(foldKey(d)===id&&!d.open){d._pageFold=true;d.open=true}})}
   applySending()}
 // #C1241 (the owner: the same everywhere his click goes to Manager): the one sending state serves asks (a reply, Done, help, an option, Ack: the ask's id is the key, as a thread's is), threads, a new thread, and the
 // buttons that are not a row to fold (Ping, ↻ Check, Let's start, a context tile's ↻): a button's key is "b:<kind>:<id>", it takes the dots in place of its label (`.sbtn`, CSS) until Manager has taken it, and nothing else on the
@@ -2140,7 +2140,7 @@ function freshFirst(asks,ans){const all=[...asks.map(w=>({ask:w,id:w.id,at:fresh
   const list=all.sort((a,b)=>b.at-a.at);topKeys=list.map(key);return list}
 document.addEventListener("focusout",()=>{if(freshDeferred&&typeof setTimeout==="function")setTimeout(()=>{if(!busyNow()){freshDeferred=false;try{renderSoon()}catch(e){}}},0)});
 // After a part is drawn again: each fold as the owner last left it, else as it was in that part (open: its data-ids).
-function restoreFolds(el,open){if(el&&el.id==="waiting")openFresh(el);el.querySelectorAll("details[data-id]").forEach(d=>{const k=foldKey(d),want=folds.has(k)?folds.get(k):open.has(d.dataset.id)||!!(d.hasAttribute&&d.hasAttribute("data-open"));if(want!==d.open){d._pageFold=Date.now();d.open=want}})}
+function restoreFolds(el,open){if(el&&el.id==="waiting")openFresh(el);el.querySelectorAll("details[data-id]").forEach(d=>{const k=foldKey(d),want=folds.has(k)?folds.get(k):open.has(d.dataset.id)||!!(d.hasAttribute&&d.hasAttribute("data-open"));if(want!==d.open){d._pageFold=want;d.open=want}})}
 // #C1229: draws html into el, but leaves alone every top-level node whose html is what it drew last time, so a redraw never touches a row that did not
 // change (a selection inside it, and the Copy box beside it, stay). A node's last drawn html is kept on the node itself (_sig), because the live node
 // differs from it as soon as a fold is opened or a note is typed; only a changed, new or surplus node is replaced, added or removed.
