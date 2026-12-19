@@ -1,0 +1,2 @@
+FINDINGS F7 MEDIUM (regression from 06b6b8f7): a fold the page makes counts as his when its toggle event comes 250 ms or more later, so on a slow phone with a big board an answer he never saw is marked read. F6 fixed. Suite 4093 pass, 0 fail, 1 skipped; mutants still running.
+signed-by: Checker 2
