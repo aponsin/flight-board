@@ -19,6 +19,7 @@ function world() {
   execFileSync("mkdir", ["-p", repo, folder]);
   g("init", "-q", "-b", "main");
   const commit = (msg, note = "SECURE ok") => { writeFileSync(join(repo, "f"), msg); g("add", "-A"); g("commit", "-q", "-m", msg); const s = g("rev-parse", "HEAD"); if (note) g("notes", "--ref=flight-board/security", "add", "-f", "-m", note, s); return s; };
+  const base = commit("#C0 an older one");
   const from = commit("#C1 the installed one");
   const pin = commit("#C1472 the new one");
   g("update-ref", "refs/remotes/origin/main", pin);
@@ -29,7 +30,7 @@ function world() {
   const signIt = (s = sign()) => g("notes", "--ref=flight-board/pack", "add", "-f", "-m", `${safeLine(s)}\nsigned-by: Security`, pin);
   signIt();
   const git = (a) => { try { return g(...a); } catch { return null; } };
-  return { root, repo, folder, g, git, pin, from, sign, signIt, files, commit, plan: () => packOfferPlan({ folder, folderShown: "~/Documents/Packs", git }) };
+  return { root, repo, folder, g, git, pin, from, base, sign, signIt, files, commit, plan: () => packOfferPlan({ folder, folderShown: "~/Documents/Packs", git }) };
 }
 
 test("everything holds: the plan is one offer with only numbers, hashes and the folder", () => {
@@ -51,7 +52,8 @@ test("each check broken in turn: nothing is offered", () => {
     "no sign": (w) => w.g("notes", "--ref=flight-board/pack", "remove", w.pin),
     "a file changed after the sign": (w) => writeFileSync(join(w.folder, "board-store-tree-pc2.mjs"), "tree but changed"),
     "a hooks step added after the sign": (w) => writeFileSync(join(w.folder, "board-store-hooks-pc2.mjs"), "hooks"),
-    "from is not the installed pin": (w) => w.signIt({ ...w.sign(), from: w.pin.replace(/^./, "0") }),
+    "from is not the installed pin": (w) => { const root = w.base; w.g("notes", "--ref=flight-board/security", "add", "-f", "-m", "SECURE ok", root); w.signIt({ ...w.sign(), from: root }); },
+    "from names nothing": (w) => w.signIt({ ...w.sign(), from: w.pin.replace(/^./, "0") }),
     "the installed pin is another": (w) => writeFileSync(join(w.folder, "board-store-deploy-pc1.done"), w.pin),
     "the pin is not on main": (w) => w.g("update-ref", "refs/remotes/origin/main", w.from),
     "a commit not signed SECURE": (w) => w.g("notes", "--ref=flight-board/security", "add", "-f", "-m", "RISKS no", w.pin),
