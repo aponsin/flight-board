@@ -14,7 +14,7 @@ import { KNOBS } from "../worker/knobs.mjs";
 const T = 1_800_000_000_000, MIN = 60_000;
 const h = (c, n = 64) => c.repeat(n);
 const SIGN = { pack: "pc155", pin: h("b", 40), from: h("a", 40), deploy: h("1"), tree: h("2"), run: h("3"), steps: h("4"), hooks: "none", land: "none", probes: "none" };
-const offer = (extra = {}) => ({ kind: "offer", folder: "~/Documents/Packs", installed: SIGN.from, cards: [1472], ...SIGN, ...extra });
+const offer = (extra = {}) => ({ kind: "offer", folder: "~/Documents/Packs", installed: SIGN.from, cards: [1472], kept: [], ...SIGN, ...extra });
 const SECRET = "s".repeat(43);
 const sha = async (s) => Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s)))).map((b) => b.toString(16).padStart(2, "0")).join("");
 async function board(on = true) {
@@ -184,4 +184,69 @@ test("\"Program\" is the program's own name: no role asks, posts or closes as it
   assert.equal(claimed.result?.isError, true, "asked_by Program from a role");
   assert.match(JSON.stringify(claimed.result), /reserved-name/, "refused by the reserved name itself, not by another rule");
   assert.deepEqual(await open(env.DB), [], "no ask by Program was made");
+});
+
+test("a pack whose deploy step ran keeps its ask when a later pack comes (its hooks, landing or probes step may still wait); one that never ran is called off (Checker 2 F3)", async () => {
+  const db = await board();
+  const first = await offerPack(db, T, offer());
+  const next = await offerPack(db, T + MIN, offer({ pack: "pc156", pin: h("d", 40), from: h("b", 40), installed: h("b", 40), kept: [155] }));
+  assert.equal(next.ok, true, JSON.stringify(next));
+  assert.deepEqual(next.outdated, [], "pc155's ask stays");
+  assert.equal((await open(db)).length, 2, "both stand until he answers them");
+  const third = await offerPack(db, T + 2 * MIN, offer({ pack: "pc157", pin: h("e", 40), from: h("d", 40), installed: h("d", 40), kept: [155] }));
+  assert.deepEqual(third.outdated, [next.num], "pc156 never ran: called off; pc155 ran: kept");
+  assert.equal(first.ok, true);
+  for (const bad of [{ kept: "155" }, { kept: [155, 155] }, { kept: [156] }, { kept: [-1] }, { kept: [1.5] }, { kept: Array.from({ length: 21 }, (_, i) => i) }, { kept: undefined }]) assert.equal(rule(await offerPack(db, T + 3 * MIN, offer(bad))), "pack-offer-shape", JSON.stringify(bad));
+});
+
+test("the ask is written first and the older one called off second: when the second write fails there are two open asks, never none, and the same offer on the next run finishes it (Manager)", async () => {
+  const db = await board();
+  const a = await offerPack(db, T, offer());
+  assert.equal((await open(db)).length, 1);
+  let fail = true;
+  const flaky = { ...db, prepare: (sql) => { const st = db.prepare(sql); return /^UPDATE asks SET outdated_at/.test(sql) && fail ? { ...st, bind: (...x) => ({ ...st.bind(...x), run: async () => { throw new Error("D1 went away"); } }) } : st; } };
+  const next = offer({ pack: "pc156", pin: h("d", 40), from: h("b", 40), installed: h("b", 40) });
+  await assert.rejects(() => offerPack(flaky, T + MIN, next), /D1 went away/);
+  assert.equal((await open(db)).length, 2, "the new ask is there and the old one still stands: he has an install ask, never none");
+  fail = false;
+  const again = await offerPack(flaky, T + 2 * MIN, next);
+  assert.equal(again.ok, true);
+  assert.equal(again.unchanged, true, "the ask is not written twice");
+  assert.deepEqual(again.outdated, [a.num], "the older one is called off now");
+  const rows = await open(db);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].title.startsWith("Install pack pc156"), true);
+});
+
+test("an ask Manager closed (or the owner answered and it was closed) is not posted again on the next run; a re-signed pack with other hashes is a new offer (Checker 2 INFO)", async () => {
+  const db = await board();
+  const a = await offerPack(db, T, offer());
+  await db.prepare("UPDATE asks SET closed_at = ? WHERE id = ?").bind(T + MIN, a.id).run();
+  const again = await offerPack(db, T + 2 * MIN, offer());
+  assert.deepEqual([again.ok, again.unchanged, again.closed], [true, true, true]);
+  assert.equal((await all(db)).length, 1, "nothing new was written");
+  const other = await offerPack(db, T + 3 * MIN, offer({ deploy: h("9") }));
+  assert.equal(other.ok, true, "other hashes are a different offer");
+  assert.equal(other.unchanged, undefined);
+});
+
+test("the setting gates offers only: a withdrawal goes through with the setting off, and it says why in its own fixed words (Security R3 and INFO)", async () => {
+  const off = await board(false);
+  assert.equal(rule(await offerPack(off, T, offer())), "pack-offer-off");
+  const on = await board(true);
+  const a = await offerPack(on, T, offer());
+  await on.prepare("UPDATE evidence SET value = ? WHERE key = 'knobs'").bind(JSON.stringify({ values: { packOfferOn: 0 }, ignored: [] })).run();
+  assert.equal(rule(await offerPack(on, T + MIN, offer({ pack: "pc156", pin: h("d", 40) }))), "pack-offer-off", "an offer is refused with the setting off");
+  const w = await offerPack(on, T + 2 * MIN, { kind: "withdraw", pack: "pc155", pin: h("b", 40) });
+  assert.deepEqual(w.outdated, [a.num], "a withdrawal is taken with the setting off");
+  assert.equal((await open(on)).length, 0);
+  assert.equal((await all(on))[0].outdated_reason, "Security withdrew its sign of this pack.");
+  const b = await offerPack(await board(true), T, offer());
+  const db2 = await board(true);
+  const c = await offerPack(db2, T, offer());
+  const wc = await offerPack(db2, T + MIN, { kind: "withdraw", pack: "pc155", pin: h("b", 40), why: "changed" });
+  assert.deepEqual(wc.outdated, [c.num]);
+  assert.equal((await all(db2))[0].outdated_reason, "A file of this pack changed after Security signed it.");
+  assert.equal(rule(await offerPack(db2, T + 2 * MIN, { kind: "withdraw", pack: "pc155", pin: h("b", 40), why: "because I say so" })), "pack-offer-shape");
+  assert.equal(b.ok, true);
 });

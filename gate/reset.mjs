@@ -179,6 +179,8 @@ export const DISPATCH_STEPS = {
   // #C1105: the ship candidate's CI run finished. Green: the run passed, so the merge and deploy follow; red: the candidate is gone and its version is not live.
   shipcigreen: "SHIP CI FINISHED GREEN: the candidate's run passed; check that it merged and deployed, then continue the ship",
   shipcired: "SHIP CI ENDED WITHOUT PASSING (or went by between two reads): read the candidate's run and the live version, then continue the ship or cut the next candidate",
+  // #C1474: a pack built by the program (or by hand) that Security has not signed, or signed from a pin that is no longer the installed one: read its files against its commits and sign it with scripts/sign-pack.mjs (SAFE, or UNSAFE to withdraw).
+  packsign: "is a deploy pack built and waiting for your sign (or its sign was made from an older install and needs a fresh one); review its commits and files and sign it with node scripts/sign-pack.mjs safe <pack> (its flags are in the file's header), or unsafe <pack> to withdraw it",
   folddue: "FOLD DUE: 5 or more DATA fragments wait in docs/DATA.d on main; cut the fold card (a Board-Id starting fold-data-fragments, a branch that only runs node scripts/data-fragments.mjs --write), push it and send READY",
 };
 // #C872: an answered Decision on a card wakes the card's owner with the answer quoted. The answer is the owner's choice (an option Manager

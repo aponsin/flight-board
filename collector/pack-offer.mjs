@@ -34,6 +34,30 @@ export function installedPin(folder) {
   return null;
 }
 
+// Every pack in the folder whose deploy step has not run, newest first: [{ n, sha }]. waitingPair is the newest only; an older one that never ran can still hold an open ask (#C1474 Checker 2 F1).
+export function unrunPacks(folder) {
+  let names;
+  try { names = readdirSync(folder); } catch { return []; }
+  const out = [];
+  for (const n of names.map((f) => /^board-store-deploy-pc(\d{1,6})\.mjs$/.exec(f)).filter(Boolean).map((m) => Number(m[1])).sort((a, b) => b - a)) {
+    let sha = null, ran = false;
+    try { sha = /const SIGNED = "([0-9a-f]{40})"/.exec(readFileSync(join(folder, `board-store-deploy-pc${n}.mjs`), "utf8"))?.[1] ?? null; } catch { /* unreadable: no pin */ }
+    if (!sha) continue;
+    try { ran = names.includes(`board-store-deploy-pc${n}.done`) && readFileSync(join(folder, `board-store-deploy-pc${n}.done`), "utf8").trim() === sha; } catch { /* not run */ }
+    if (!ran) out.push({ n, sha });
+  }
+  return out;
+}
+
+// The numbers of the packs whose deploy step ran (the highest 20): their asks are never called off by a later pack (a hooks, landing or probes step may still wait).
+export function ranPacks(folder) {
+  let names;
+  try { names = readdirSync(folder); } catch { return []; }
+  const all = names.map((f) => /^board-store-deploy-pc(\d{1,6})\.mjs$/.exec(f)).filter(Boolean).map((m) => Number(m[1]));
+  const unrun = new Set(unrunPacks(folder).map((p) => p.n));
+  return all.filter((n) => !unrun.has(n)).sort((a, b) => b - a).slice(0, 20);
+}
+
 // The files a pack has in the folder and their hashes now: { deploy, tree, run, steps, hooks, land, probes } (a 64-hex, or "none" for the three optional steps that have no file).
 export function packHashes(folder, pack) {
   const one = (f) => { try { return sha256(readFileSync(join(folder, f))); } catch { return null; } };
@@ -45,8 +69,37 @@ export function packHashes(folder, pack) {
 // The #C numbers the commits name, from the subjects only (nothing else of a commit is read).
 export const cardNumbers = (subjects) => [...new Set(subjects.flatMap((s) => [...String(s).matchAll(/#C(\d{1,7})\b/g)].map((m) => Number(m[1]))))].filter((n) => n >= 1).sort((a, b) => a - b);
 
+// Every commit from..to is signed SECURE by Security (its own note or a line note over it), as the landing reads them: { ok, count, unsigned }. gatherFacts asks git for refs/notes/<name>; here the notes live
+// under flight-board/. A range that cannot be read counts as unsigned (ok is false), never as signed. Used before anything runs from main's tip (the pack build) and before an offer.
+export function rangeSecure({ git, from, to }) {
+  const quiet = (a) => git(a[0] === "notes" ? [a[0], a[1].replace(/^--ref=/, `--ref=flight-board/`), ...a.slice(2)] : a);
+  let facts;
+  try { facts = gatherFacts({ commit: to, current: from, descends: true, quiet }); } catch { return { ok: false, count: 1, unsigned: 1 }; }
+  const list = facts.range.map((r) => r.sha);
+  const covered = new Set(facts.range.filter((r) => r.covered.security).map((r) => r.sha));
+  const un = roleUnsigned({ role: "security", list, notes: (c) => facts.range.find((r) => r.sha === c)?.notes ?? {}, covered });
+  const unsigned = un.bad.length + un.bare.length;
+  return { ok: list.length > 0 && unsigned === 0, count: list.length, unsigned };
+}
+
 // What to do now: { act: "offer", offer } | { act: "withdraw", withdraw } | { act: "none", why }. `git(args)` returns trimmed stdout or null on a failure; the folder is the owner's pack folder as a ~ path.
 export function packOfferPlan({ folder, folderShown, git }) {
+  // An older pack that never ran can hold an open ask: its sign withdrawn, or a file changed after the sign, calls that ask off whatever the newest pack is doing.
+  const waiting0 = waitingPair(folder);
+  const withdraws = [];
+  for (const p of unrunPacks(folder)) {
+    if (waiting0 && p.n === waiting0.n) continue;
+    const st = signOf(git(["notes", `--ref=${PACK_NOTES}`, "show", p.sha]) ?? "", `pc${p.n}`, p.sha);
+    if (st.state === "withdrawn") withdraws.push({ kind: "withdraw", pack: `pc${p.n}`, pin: p.sha });
+    else if (st.state === "safe" && Object.entries(packHashes(folder, `pc${p.n}`)).some(([k, v]) => v !== st.sign[k])) withdraws.push({ kind: "withdraw", pack: `pc${p.n}`, pin: p.sha, why: "changed" });
+  }
+  const plan = newestPlan({ folder, folderShown, git });
+  if (!withdraws.length) return plan;
+  // With nothing else to do the first withdrawal is the act itself; the others ride along and are posted before it.
+  return plan.act === "none" ? { act: "withdraw", withdraw: withdraws[0], withdraws: withdraws.slice(1), why: `${withdraws[0].pack} is withdrawn or changed after its sign` } : { ...plan, withdraws };
+}
+
+function newestPlan({ folder, folderShown, git }) {
   const none = (why) => ({ act: "none", why });
   const waiting = waitingPair(folder);
   if (!waiting) return none("no pack waits for the install");
@@ -59,22 +112,17 @@ export function packOfferPlan({ folder, folderShown, git }) {
   const sign = s.sign, hashes = packHashes(folder, pack);
   // A file changed after the sign: nothing is offered and the open ask for this pack is called off.
   const changed = Object.keys(hashes).filter((k) => hashes[k] !== sign[k]);
-  if (changed.length) return { act: "withdraw", withdraw: { kind: "withdraw", pack, pin }, why: `${pack}: ${changed.join(", ")} differ from the signed hash` };
+  if (changed.length) return { act: "withdraw", withdraw: { kind: "withdraw", pack, pin, why: "changed" }, why: `${pack}: ${changed.join(", ")} differ from the signed hash` };
   if (sign.from !== installed) return none(`${pack} is not built from the pin installed now`);
   if (git(["merge-base", "--is-ancestor", pin, "origin/main"]) === null) return none("the pin is not on origin's main");
   if (git(["merge-base", "--is-ancestor", sign.from, pin]) === null) return none("the pin does not descend from what is installed");
-  // Every commit from..pin is signed SECURE (its own note or a line note over it), as the landing reads them. gatherFacts asks git for refs/notes/<name>; here the notes live under flight-board/.
-  const quiet = (a) => git(a[0] === "notes" ? [a[0], a[1].replace(/^--ref=/, `--ref=flight-board/`), ...a.slice(2)] : a);
-  const facts = gatherFacts({ commit: pin, current: sign.from, descends: true, quiet });
-  const list = facts.range.map((r) => r.sha);
-  if (!list.length) return none("the pack holds no commit");
-  const covered = new Set(facts.range.filter((r) => r.covered.security).map((r) => r.sha));
-  const un = roleUnsigned({ role: "security", list, notes: (c) => facts.range.find((r) => r.sha === c)?.notes ?? {}, covered });
-  if (un.bad.length || un.bare.length) return none(`${un.bad.length + un.bare.length} commit(s) of the pack are not signed SECURE`);
+  const range = rangeSecure({ git, from: sign.from, to: pin });
+  if (!range.count) return none("the pack holds no commit");
+  if (!range.ok) return none(`${range.unsigned} commit(s) of the pack are not signed SECURE`);
   const subjects = (git(["log", "--format=%s", `${sign.from}..${pin}`]) ?? "").split("\n").filter(Boolean);
   const cards = cardNumbers(subjects);
   if (!cards.length) return none("the commits name no #C number (nothing to install by a card)");
-  const offer = { kind: "offer", folder: folderShown, installed, cards, pack, pin, from: sign.from, deploy: sign.deploy, tree: sign.tree, run: sign.run, steps: sign.steps, hooks: sign.hooks, land: sign.land, probes: sign.probes };
+  const offer = { kind: "offer", folder: folderShown, installed, cards, kept: ranPacks(folder).filter((k) => k < waiting.n), pack, pin, from: sign.from, deploy: sign.deploy, tree: sign.tree, run: sign.run, steps: sign.steps, hooks: sign.hooks, land: sign.land, probes: sign.probes };
   const bad = packOfferRefusal(offer, { on: true });
   return bad ? none(`the offer would be refused: ${bad.rule}`) : { act: "offer", offer };
 }
@@ -86,7 +134,9 @@ export function packUnsigned({ folder, repoPath, setting, git: gitImpl }) {
   if (!waiting || !installedPin(folder)) return null;
   const git = gitImpl ?? ((args) => { try { return execFileSync("git", ["-C", repoPath, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 8000 }).trim(); } catch { return null; } });
   const pack = `pc${waiting.n}`;
-  return signOf(git(["notes", `--ref=${PACK_NOTES}`, "show", waiting.sha]) ?? "", pack, waiting.sha).state === "safe" ? null : { pack };
+  const s = signOf(git(["notes", `--ref=${PACK_NOTES}`, "show", waiting.sha]) ?? "", pack, waiting.sha);
+  if (s.state !== "safe") return { pack };
+  return s.sign.from === installedPin(folder) ? null : { pack, stale: true }; // signed from a pin that another pack has since replaced as the installed one: it cannot be offered, so it needs a new pack and a new sign
 }
 
 // The job: plan, then post. `post(path, body)` is probeFetch's POST. A refusal because the setting is off is quiet (it is the default); every other refusal is logged by its rule.
@@ -95,6 +145,9 @@ export async function packOfferJob({ folder, repoPath, home, post, log = () => {
   const git = gitImpl ?? ((args) => { try { return execFileSync("git", ["-C", repoPath, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 8000 }).trim(); } catch { return null; } });
   const shown = home && folder.startsWith(`${home}/`) ? `~${folder.slice(home.length)}` : folder;
   const plan = packOfferPlan({ folder, folderShown: shown, git });
+  for (const w of plan.withdraws ?? []) {
+    try { const wr = await post("/api/probe/pack-offer", w); if (!wr.ok) log(`pack offer: withdraw of ${w.pack} refused (${wr.status})`); } catch (e) { log(`pack offer: withdraw of ${w.pack} not posted: ${e?.message ?? e}`); }
+  }
   if (plan.act === "none") return plan;
   if (plan.why) log(`pack offer: ${plan.why}`);
   const body = plan.act === "offer" ? plan.offer : plan.withdraw;
