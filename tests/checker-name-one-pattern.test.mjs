@@ -28,7 +28,7 @@ test("no other file in worker/, collector/, scripts/ or gate/ writes its own pat
     }
   };
   for (const d of ["worker", "collector", "scripts", "gate"]) walk(join(ROOT, d));
-  assert.deepEqual(found, ["worker/board-rules.mjs:325"], "the one definition; every reader imports CHECKER_NAME");
+  assert.deepEqual(found, ["worker/board-rules.mjs:339"], "the one definition; every reader imports CHECKER_NAME");
 });
 
 test("the dispatch module loads with the shared pattern (it imports it from board-rules)", () => {

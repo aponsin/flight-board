@@ -119,6 +119,17 @@ export function askProse(ask) {
   return [ask.title, ask.question, ask.recommended, ...(Array.isArray(ask.options) ? ask.options : []), ask.text, ask.expect, ask.where, ...steps];
 }
 
+// The types that carry each part (their required parts, then the optional ones), and the one rule: a part written on a type that does not carry it is refused.
+const partTypes = (k) => ASK_TYPES.filter((t) => ASK_PARTS[t].includes(k) || (ASK_OPTIONAL_PARTS[t] ?? []).includes(k));
+export function foreignPartRefusal(ask) {
+  const own = new Set([...ASK_PARTS[ask.type], ...(ASK_OPTIONAL_PARTS[ask.type] ?? [])]);
+  for (const k of new Set([...Object.values(ASK_PARTS).flat(), ...Object.values(ASK_OPTIONAL_PARTS).flat()])) {
+    if (k === "where" || ask[k] === undefined || own.has(k)) continue;
+    if (k === "url") return refuse("ask-part-not-shown", "url is for an Approval only: put the link in the step that uses it");
+    return refuse("ask-part-not-shown", `${k} is for ${partTypes(k).join(" or ")} only; a ${ask.type} shows ${[...own].join(", ")}: put what you wrote in one of those`);
+  }
+  return null;
+}
 // An ask missing a required part, an unknown field, or a Later without an ETA.
 // look: { lanes, cardOwner } from the store (#C956): the visual lanes the probe posted and the owner role of the ask's card.
 export function askRefusal(ask, now, look = {}) {
@@ -130,6 +141,9 @@ export function askRefusal(ask, now, look = {}) {
   // Decision ("not before") and a Later (its date) wait for eta_at. Any other type with one is refused on a live write rather than ignored; an
   // import (now = null) keeps the old ask's shape.
   if (Number.isFinite(now) && ask.eta_at !== undefined && ask.type !== "Decision" && ask.type !== "Later") return refuse("eta-unsupported", `${ask.type} does not wait for eta_at, so the owner would be asked at once: send it when it is due, or ask a Decision (not before) or a Later`);
+  // #C1472 (the owner asked "what link ?": an Action ask carried url, the tool answered ok, and the page showed none): a part another type carries is refused on this one, with where it belongs,
+  // never accepted and dropped (the store keeps only the parts the type shows). A live write only: an import (now = null) keeps the old ask's shape. where has its own refusal below.
+  if (Number.isFinite(now)) { const bad = foreignPartRefusal(ask); if (bad) return bad; }
   for (const k of ["title", "asked_by"]) if (!present(ask[k])) return refuse("ask-missing-part", k);
   for (const k of ASK_PARTS[ask.type]) if (!present(ask[k])) return refuse("ask-missing-part", `${ask.type} needs ${k}`);
   if (ask.type === "Decision") {
