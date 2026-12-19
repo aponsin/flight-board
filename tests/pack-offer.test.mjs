@@ -405,6 +405,8 @@ test("two open asks of one pack after a failed call-off: the one he answers stan
     assert.equal(keep.outdated_at, null, `his answered ask stands (${answerOld ? "old" : "new"} words)`);
     assert.notEqual(gone.outdated_at, null, "the other one is called off");
     assert.equal(gone.replaced_by, keep.num);
+    assert.match(gone.outdated_reason, /the ask of the same pack that stands/, "#C1480: the reason names the ask the link goes to, the answered one, not a new ask");
+    assert.doesNotMatch(gone.outdated_reason, /the new ask/);
     assert.equal(r.num, keep.num, "the offer's result is his answered ask");
     const again = await offerPack(flaky, T + 4 * MIN, next);
     assert.equal(again.unchanged, true);

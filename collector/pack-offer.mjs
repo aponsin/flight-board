@@ -45,7 +45,7 @@ export function hookFilesAt(git, rev) {
 }
 
 // The commit the hooks run NOW: the 40-hex folder in the Stop and first-push commands of ~/.claude/settings.json (hooks.mjs writes `<install root>/<sha>/gate/stop.mjs`). null when the file cannot be read, has no such
-// command, or the two commands name different commits: the caller then asks for the restart.
+// command, or the two commands name different commits (a settings file that EXISTS and cannot be read or parsed is another thing: hooksPinRead says unreadable, and that run decides nothing, #C1477).
 export function hooksPinNow(home) { return hooksPinRead(home).pin; }
 // #C1477: { pin, unreadable }. A settings file that is missing is a fact (no hooks installed here: pin null); one that exists and cannot be read or parsed is not an answer (unreadable): that run decides nothing.
 export function hooksPinRead(home) {
@@ -65,14 +65,18 @@ export function hooksPinRead(home) {
 }
 
 // Does installing the pack up to `pin` need the app restarted? `base` is the commit the hooks run now (hooksPinNow), so a hooks step the owner skipped is counted. true when a hook file changed between base and
-// pin, and also when base is unknown, when git cannot say (the diff, or any hook file at either end), and when the hooks' own writer changed: asking for a restart that is not needed is harmless, a guard
-// that silently is not loaded is not. #C1477 (Checker 2's F1): a READ that failed is not an answer: it returns null (git could not say, for the diff, for a hook file, for the pack's own commit), so the caller
+// pin, and also when base is unknown (no usable hooks commit) or absent from this repository, and when the hooks' own writer changed: asking for a restart that is not needed is harmless, a guard
+// that silently is not loaded is not. When git cannot say (the diff, a hook file at either end, the base or the pack's own commit) the answer is null: no answer, nothing decided (#C1480 told the base read apart). #C1477 (Checker 2's F1): a READ that failed is not an answer: it returns null (git could not say, for the diff, for a hook file, for the pack's own commit), so the caller
 // decides nothing that run and an open ask is not swapped for a wrong "restart" and swapped back. A base commit this repository does not have, or no usable base, is an answer: true.
 export function restartNeeded(git, base, pin) {
   if (!FULL.test(String(base ?? ""))) return true;
   const from = base;
   if (git(["rev-parse", "--verify", "--quiet", `${pin}^{commit}`]) === null) return null; // git itself did not answer for the pack's own commit
-  if (git(["rev-parse", "--verify", "--quiet", `${from}^{commit}`]) === null) return true; // the hooks run a commit this repository does not have
+  // #C1480 (Security's INFO on e138315d, Checker 2's way): `rev-parse --verify --quiet` gives null both for a commit this repository lacks and for git that did not answer (a timeout). `rev-list --no-walk --ignore-missing` exits 0
+  // with no output for a missing commit and fails (null) when git did not answer, so an absent base is an answer (true) and a failed read is not (null).
+  const have = git(["rev-list", "--no-walk", "--ignore-missing", from]);
+  if (have === null) return null; // git did not answer for the base
+  if (!have) return true; // answered with nothing: the hooks run a commit this repository does not have
   const diff = git(["diff", "--name-only", `${from}..${pin}`]);
   if (diff === null) return null;
   const changed = new Set(diff.split("\n").filter(Boolean));

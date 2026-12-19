@@ -651,3 +651,29 @@ test("hooksPinRead: a missing settings file is no hooks (not unreadable); one th
     assert.equal(restartNeeded(w.git, "c".repeat(40), w.pin), true, "a base commit this repository does not have");
   } finally { rmSync(home, { recursive: true, force: true }); rmSync(w.root, { recursive: true, force: true }); }
 });
+
+// #C1480 (Security's two INFOs on e138315d; the way to tell the two reads apart is Checker 2's).
+test("restartNeeded: a base commit this repository lacks is an answer (true); git that does not answer for the base is not (null); a base that is here gets its own answer", () => {
+  const w = world();
+  try {
+    const base = "c".repeat(40);
+    assert.equal(restartNeeded(w.git, base, w.pin), true, "an absent base: true (real git: rev-list --ignore-missing exits 0 with no output)");
+    const failsFor = (what) => (a) => (a[0] === "rev-list" && a.includes(what) ? null : w.git(a));
+    assert.equal(restartNeeded(failsFor(base), base, w.pin), null, "git stopped answering for the base: no answer");
+    assert.equal(restartNeeded(failsFor(w.from), w.from, w.pin) === null, true, "the same for a base that is here, when the read fails");
+    assert.equal(restartNeeded(w.git, w.from, w.pin) === null, false, "a base that is here still gets its answer");
+    let used = null;
+    restartNeeded((a) => { if (a[0] === "rev-list") used = a.join(" "); return w.git(a); }, w.from, w.pin);
+    assert.match(used, /^rev-list --no-walk --ignore-missing /, "the base is read the way that tells missing from failed");
+  } finally { rmSync(w.root, { recursive: true, force: true }); }
+});
+
+test("hooksPinRead: a settings file that exists and cannot be opened is unreadable, never no hooks", () => {
+  const home = mkdtempSync(join(tmpdir(), "pack-hp-"));
+  try {
+    execFileSync("mkdir", ["-p", join(home, ".claude", "settings.json")]); // a folder where the file should be: it exists and cannot be read as a file
+    assert.deepEqual(hooksPinRead(home), { pin: null, unreadable: true }, "exists, cannot be read");
+    const job = readFileSync(new URL("../collector/pack-offer.mjs", import.meta.url), "utf8");
+    assert.match(job, /e\?\.code !== "ENOENT"/, "only a missing file is a fact");
+  } finally { rmSync(home, { recursive: true, force: true }); }
+});

@@ -54,7 +54,7 @@ export async function offerPack(db, now, offer) {
     }
     for (const a of sameCore.filter((x) => x !== same && !x.answered_at)) corrected.push(a);
     if (made.unchanged !== true) corrected.push(same);
-    for (const a of corrected) await db.prepare("UPDATE asks SET outdated_at = ?, outdated_by = ?, outdated_reason = ?, replaced_by = ? WHERE id = ?").bind(now, PROGRAM, "Corrected: whether the app must be restarted changed since this was asked; the new ask of the same pack says it right.", made.num, a.id).run();
+    for (const a of corrected) await db.prepare("UPDATE asks SET outdated_at = ?, outdated_by = ?, outdated_reason = ?, replaced_by = ? WHERE id = ?").bind(now, PROGRAM, made.unchanged === true ? "Corrected: whether the app must be restarted changed since this was asked; the ask of the same pack that stands (the one answered, or the one with the right words) is linked." : "Corrected: whether the app must be restarted changed since this was asked; the new ask of the same pack says it right.", made.num, a.id).run();
   } else {
     if (open.some((a) => titleNum(a.title) > n)) return refuse(db, now, { rule: "pack-offer-older", detail: `a higher pack than ${offer.pack} is already offered` }, null, PROGRAM);
     // The new ask is written FIRST and the old ones are called off after: a failure between the two leaves two open asks, never none, and the next run (the same offer arrives again) finishes the second write.
