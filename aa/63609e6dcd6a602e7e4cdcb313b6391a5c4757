@@ -1,0 +1,1 @@
+SECURE: decoys-always-cleaned #C1468, tests only; it stops processes by id, and only those carrying a temporary folder the test made itself; reviewed and run at 5dba6f1ad159b8e7dc6522b66fe4643b666ea3e8; Security
