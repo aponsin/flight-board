@@ -1,0 +1,2 @@
+PASS #C1485 watch-rearm-test-steady, line from 6f20cf7ec154e270366cc65a38429b52bed44c7c: tests only; both files 18/18 green in six copies at once; mutation 5/5; suite 4234: 4233 pass, 0 fail, 1 skipped. INFO: the fail-fast is in one test only, other real faults take up to 2 minutes to fail
+signed-by: Checker 2
