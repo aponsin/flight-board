@@ -1,0 +1,1 @@
+LOOK-OK #C1471: F1 and F2 of 3c2214dc fixed. At the top of the page it stays at 0 with one or two new answers and the newest is on screen; "Your queue" is drawn only above its rows and counts them. Typing a draft: nothing moves. Scrolled down: the row under the pointer holds its place. Chromium and WebKit, 1280 and 390; looks in light and dark.
