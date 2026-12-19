@@ -1,0 +1,2 @@
+FINDINGS (Checker 2, Quick) #C1471 new-answer-opens-on-top-v3: F2, F4 and F5 are fixed, checked in Chrome. F6 MEDIUM, a regression: a reply sent in a card's own thread on the board no longer reads it: drawnTo looks only inside #waiting, so sentRead is never set for a board row (ith-), and the page's own fold now reads nothing; after a reply that went, unread stays 1 and the '1 new reply' pill stays on; on main b455f910 it goes to 0 (real Send, both compared). Suite and mutants still running when signed
+signed-by: Checker 2
