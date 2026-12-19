@@ -18,6 +18,7 @@ import { readFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { DATA_FILE, FOLD_CARD, dataDiffArgs, addedDatedLines } from "./board-land.mjs";
+import { TRAILER_LOG, parseTrailerLog, untrailered } from "./board-release.mjs"; // #C1479: the landing job's own trailer rule, not a copy
 import { stageRank, sameRepo } from "../worker/group-rule.mjs"; // #C1391: the one group stage (the queue file carries each card's `stage`)
 
 export const SIGNAL_REF = "refs/notes/stack-ready";
@@ -90,6 +91,14 @@ export function stackReady({ run, queue = null, now = () => new Date().toISOStri
   if (typeof trailer === "object" || !trailer.trim()) fail("HEAD's message has no Board-Id: trailer in its last paragraph");
   const id = trailer.split("\n").map((l) => l.trim()).filter(Boolean).at(-1);
   const sha = out(["rev-parse", "HEAD"]);
+  // #C1479 (12-19: #C1478 passed Checker 2, Security and Designer and was then refused at landing: its first, empty commit had no Board-Id, and this check read HEAD's only): the landing job reads EVERY commit
+  // of origin/main..HEAD (board-release.mjs: TRAILER_LOG, parseTrailerLog, untrailered, the functions it uses), so READY does the same, before anything is pushed. A log git could not give (no
+  // origin/main in this checkout) is not read as a refusal: the landing job reads it again.
+  const log = tryOut(["log", `--format=${TRAILER_LOG}`, `${MAIN_REF}..HEAD`]);
+  if (typeof log !== "object") {
+    const bare = untrailered(parseTrailerLog(log));
+    if (bare.length) fail(`${bare.length === 1 ? "a commit has" : `${bare.length} commits have`} no Board-Id trailer the landing job can read: ${bare.slice(0, 5).map((s) => s.slice(0, 12)).join(", ")}${bare.length > 5 ? ", ..." : ""}. Put "Board-Id: <card id>" in the LAST paragraph of each message, in the same block as Co-Authored-By (no blank line between them) - an empty first commit too - then re-commit (git commit --amend for the tip, or reset --soft and commit again; for an older commit, cut a new branch with only the real commits, named <card id>-v<N>). Check: git log "--format=%h %(trailers:key=Board-Id,valueonly)" ${MAIN_REF}..HEAD`);
+  }
   // #C1047: a tip that carries an older version of a file main has changed since the branch left it would undo main's work if it were taken as it is
   // (G4 v1 went to review with a pre-#C1008 tree: Pull out, the group rows and the store route were gone). Refused before anything is pushed.
   const stale = staleFiles(tryOut);
