@@ -1,0 +1,2 @@
+PASS #C1478 landed-card-ask-land-green, line from 530885779e9493c5dde6e403be39b699fa47c981: re-cut of cd1f7bb7 (PASS), range-diff equal, the empty first commit dropped; suite 4197: 4196 pass, 0 fail, 1 skipped; mutation 15/16 and the probe from cd1f7bb7 stand
+signed-by: Checker 2
