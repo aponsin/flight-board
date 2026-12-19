@@ -1,0 +1,2 @@
+PASS #C1473, line from 78f171e1426113266b63ba545fb6df9e0553fd5b. Main has since moved to 6390f242d73a38a3c988ae54fddd1092ecb79dc6: re-cut on it before landing. F1 fixed. Suite 4106 pass, 0 fail, 1 skipped; mutation 11/13 on the card's own tests.
+signed-by: Checker 2
