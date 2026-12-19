@@ -1,0 +1,2 @@
+FINDINGS F13 MEDIUM: the new rebuild of a stale pack packs a landed card that is held, paused or blocked, and a half-landed group (F2 again on this path). F14 LOW: an open ask of a pack below the installed one is never called off, even after UNSAFE. F8-F12 fixed.
+signed-by: Checker 2
