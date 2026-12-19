@@ -1,0 +1,1 @@
+SECURE: browser-test-killed-run #C1473 at d741e1312a3e71f8dbab432d1e64dfe4df9c9a85, line from 6390f242d73a38a3c988ae54fddd1092ecb79dc6 (2 commits, to land together). Re-cut of 81bc79a1c960db79d3ec8cd2f19ec03463526d07 with byte-identical files, so its probes and mutations (9/9) stand. Tests only. Suite 4182 pass 0 fail 1 skipped; Security
