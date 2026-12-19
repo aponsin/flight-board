@@ -1,0 +1,2 @@
+FINDINGS #C1477: F1 MEDIUM restartNeeded says true when a read fails, so one failed git read or one unreadable settings.json replaces the owner's open install ask and the next run replaces it again (two new asks, no real change; on main the ask stays). F2 LOW after a failed call-off, if he answers the old ask, the corrected one stays open. Suite 4175 pass, 0 fail, 1 skipped; mutation 15/18
+signed-by: Checker 2
