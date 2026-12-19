@@ -16,6 +16,8 @@ export const KNOBS = {
   stallAfterSec: { default: 900, min: 120, max: 7200, label: "a card waits this long at a phase with its agent idle before Manager is woken (s)" },
   shipSlowSec: { default: 660, min: 120, max: 3600, label: "Release's ship step is slow after this long (s)" },
   postedFreshSec: { default: 3600, min: 600, max: 86400, label: "a read-only role's card counts as worked while its thread had a post this recent (s)" },
+  // #C1474: the program offers a signed pack to the owner for install by itself (0 = off, 1 = on). Off until the owner turns it on.
+  packOfferOn: { default: 0, min: 0, max: 1, label: "1: the program posts the install ask of a pack Security signed (0: off)" },
   landedUnbuiltSec: { default: 1800, min: 300, max: 14400, label: "a landed card with no deploy pair holding it wakes its owner after this long (s)" },
   copyStaleSec: { default: 3600, min: 600, max: 172800, label: "the probe's copy of a repository is stale when its oldest card reading is older than this (s)" },
   holdNoEndSec: { default: 7200, min: 600, max: 86400, label: "a hold with no end wakes Manager after this long, and the store gives a waiting_on this end (s)" },

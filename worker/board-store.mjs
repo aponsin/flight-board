@@ -10,6 +10,7 @@ import { readThreads } from "./compat-threads.mjs";
 import { KNOBS, knobFrom } from "./knobs.mjs";
 import { askWakes, promiseWakes, promptWakes, watchWakes, WATCH_WAKE_PREFIX, ownerWordWakes, pushLimits } from "./push-rules.mjs";
 import { weekUsageValue, sessionWeek, WEEK_USAGE_KEY } from "../collector/week-usage.mjs";
+import { packOfferRefusal, installTitle, installCommands, packNumber, PROGRAM } from "./pack-offer.mjs";
 
 // #C997: the setting probeSilentSec (worker/knobs.mjs); this is its default.
 export const PROBE_SILENT_MS = KNOBS.probeSilentSec.default * 1000;

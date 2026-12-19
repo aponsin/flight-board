@@ -52,3 +52,14 @@ test("the other rules read the line as it was: an id beside an email, a token or
   assert.deepEqual(hits("github_pat_" + "a".repeat(40)), ["a token"], "a key made of hex after its prefix is still a key");
   assert.deepEqual(scanText(`${id12} the-secret-word`, ["secret-word"]).map((h) => h.what), ['a listed word ("secret-word")']);
 });
+
+// #C1474 (Security): a pack's sign carries sha-256 hashes of 64 hex characters; one with ten digits in a row was read as a phone number and blocked a push now and then.
+const hash64 = `d${ten}` + "e".repeat(53);   // 64 hex characters with ten digits in a row inside
+test("a 64-character hash is skipped like a commit id; a real phone number beside it is still caught; 65 or 63 characters are not skipped", () => {
+  assert.equal(hash64.length, 64);
+  assert.deepEqual(hits(hash64), []);
+  assert.deepEqual(hits(`deploy ${hash64} tree ${hash64}`), []);
+  assert.deepEqual(hits(`${hash64} call ${phone}`), ["a phone number"], "a phone number beside a hash is caught");
+  assert.deepEqual(hits(`${hash64}a`), ["a phone number"], "65 characters is no hash");
+  assert.deepEqual(hits(hash64.slice(0, 63)), ["a phone number"], "63 characters is neither an id nor a hash");
+});
