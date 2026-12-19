@@ -819,16 +819,16 @@ export function autoHoldEnd(fields, existing, now, holdMs = HOLD_NO_END_AFTER_MS
 // closed, for EVERY role, the named one and the owner included); only without one do the words decide, role by role (isHeldBy). And the END named is the one that really ends the hold (endedHolds):
 // a check_at ends it by itself once it has passed and its hold_end, if any, has closed; a hold_end alone never lifts it (Manager is woken to), the store's 2 h end ends one with no explicit end.
 const when = (ms) => new Date(ms).toISOString().slice(0, 16).replace("T", " ") + " UTC";
-// Whether the dispatch holds the card back from `role`: an open explicit end holds it from everyone, else the words decide (isHeldBy).
-export const heldFromRole = (after, role, now, refClosed) => holdOpen(after, now, new Set(refClosed ? [after.hold_end] : [])) || !!isHeldBy(after, role);
 export function holdLine(after, o = {}) {
   if (!after || !heldWord(after.waiting_on)) return null;
-  const { now = Date.now(), holdUntil = null, refClosed = false } = o;
+  const { now = Date.now(), holdUntil = null, refClosed = false, paused = false, blocked = false } = o;
   const words = after.waiting_on.trim(), owner = after.owner_role || "the owner";
   const named = ROSTER_ROLES.find((r) => !isHeldBy(after, r)) ?? null; // the role the words start with: the one isHeldBy does not hold the card for
   const at = Number.isInteger(after.check_at) && after.check_at > 0 ? after.check_at : null, ref = heldWord(after.hold_end) ? after.hold_end.trim() : null;
   const open = holdOpen(after, now, new Set(refClosed ? [ref] : []));
-  const who = open ? `every role, ${owner}${named && named !== owner ? ` and ${named}` : ""} included, because it has an end that is still to come`
+  // #C1470 (Checker 2): the dispatch skips a paused card and a blocked one for every role (collector/store-dispatch.mjs: c.paused, c.blocked_reason), whatever the words say.
+  const stopped = paused ? "the card is paused" : blocked ? "the card is blocked" : open ? "it has an end that is still to come" : null;
+  const who = stopped ? `every role, ${owner}${named && named !== owner ? ` and ${named}` : ""} included, because ${stopped}`
     : named === owner ? `every role but ${owner}, the owner, so the owner is not held`
       : named ? `${owner} and every role but ${named}` : `${owner} and every reviewer, because the words start with no role`;
   const refOpen = ref && !refClosed;

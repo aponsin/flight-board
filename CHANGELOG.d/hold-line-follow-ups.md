@@ -1,0 +1,1 @@
+- The line a card write answers when it sets a waiting_on can no longer fail the write: it is read only for a write that sets waiting_on, and if that read fails the write still answers ok, with no line. On a paused or blocked card the line says every role is held. (#C1470)

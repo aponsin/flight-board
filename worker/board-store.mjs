@@ -33,6 +33,16 @@ export async function refuse(db, now, refusal, cardId, who) {
   return { ok: false, refused: refusal };
 }
 
+// #C1470 (Security's INFO on 008e4fcd): the line is read AFTER the row is saved, so it can never fail the save: only a write that sets waiting_on reads anything, and if the read (or the line) fails the
+// write still answers ok, with the save in place and no line.
+const heldWordOf = (v) => typeof v === "string" && v.trim() !== "";
+const holdAnswer = async (db, fields, after, o) => {
+  if (!fields || !("waiting_on" in fields)) return {};
+  try {
+    const line = holdLine(after, { ...o, refClosed: await holdRefClosed(db, after.hold_end) });
+    return line ? { hold: line } : {};
+  } catch { return {}; }
+};
 // #C1467: whether the ask or card a hold_end names has closed (the same reading as the store's own pass over held cards below, and the dispatch's endPassed): an id the board does not hold stays open.
 const holdRefClosed = async (db, ref) => {
   if (typeof ref !== "string" || !ref.trim()) return false;
@@ -100,9 +110,8 @@ export async function createCard(db, now, who, fields, opts = {}) {
   await db.prepare(`INSERT INTO cards (id, num, ${COLUMNS.join(", ")}, issues_at, held_at, hold_until, created_at, updated_at) VALUES (?, ?, ${COLUMNS.map(() => "?").join(", ")}, ?, ?, ?, ?, ?)`)
     .bind(fields.id, num, ...row, fields.issues ? now : null, holdWords(fields) ? now : null, holdUntil, now, now).run();
   if (typeof fields.batch === "string" && fields.batch.trim()) await ensureGroup(db, now, who, fields.batch);
-  // #C1467: a waiting_on that holds the new card is answered with who it stops and until when.
-  const line = holdLine({ waiting_on: fields.waiting_on, owner_role: fields.owner_role, check_at: fields.check_at, hold_end: fields.hold_end }, { now, holdUntil, refClosed: await holdRefClosed(db, fields.hold_end) });
-  return { ok: true, id: fields.id, num, ...(line ? { hold: line } : {}) };
+  // #C1467: a waiting_on that holds the new card is answered with who it stops and until when (#C1470: never failing the save).
+  return { ok: true, id: fields.id, num, ...(await holdAnswer(db, fields, { waiting_on: fields.waiting_on, owner_role: fields.owner_role, check_at: fields.check_at, hold_end: fields.hold_end }, { now, holdUntil, paused: !!fields.paused, blocked: heldWordOf(fields.blocked_reason) })) };
 }
 // #C1169 (11-17: a card was carded against DATA.md:131 without checking it; the owner: cards about the flight-board must match the first-level principles; principles 1
 // and 5: a note is not a rule, refuse early): a flight-board card is written with `contract`, the principle numbers and DATA.md rows or definitions it touches, and
@@ -188,7 +197,7 @@ function reviewHoldWriterRefusal(fields, who) {
 export async function updateCard(db, now, who, fields, opts = {}) {
   const id = fields?.id;
   if (opts.needGroup && fields && typeof fields === "object" && "batch" in fields && (fields.batch === null || (typeof fields.batch === "string" && !fields.batch.trim()))) return refuse(db, now, await groupRefusal(db, "a write cannot take a card out of its group (batch)"), id, who);
-  const card = typeof id === "string" ? await db.prepare("SELECT id, next_note, waiting_on, blocked_reason, check_at, hold_end, held_at, hold_until, queue_set_by, queue_pos, owner_role, dropped, done_at, batch, repo FROM cards WHERE id = ?").bind(id).first() : null;
+  const card = typeof id === "string" ? await db.prepare("SELECT id, next_note, waiting_on, blocked_reason, check_at, hold_end, held_at, hold_until, queue_set_by, queue_pos, owner_role, dropped, done_at, batch, repo, paused FROM cards WHERE id = ?").bind(id).first() : null;
   if (!card) return refuse(db, now, { rule: "card-unknown", detail: String(id) }, id, who);
   // The lead's ruling (B, on the card's note): a card with no group is written only by a write that gives it one; closing it (done with its evidence, or dropped) needs none,
   // and a card already done or dropped is not asked for one.
@@ -275,9 +284,8 @@ export async function updateCard(db, now, who, fields, opts = {}) {
     }
   }
   // #C1467: a write that sets waiting_on and leaves the card held answers who it stops and until when (holdLine); a write that does not touch waiting_on, or lifts it, adds nothing.
-  const endRef = "hold_end" in fields ? fields.hold_end : card.hold_end;
-  const line = holdLine({ waiting_on: fields.waiting_on, owner_role: "owner_role" in fields ? fields.owner_role : card.owner_role, check_at: "check_at" in fields ? fields.check_at : card.check_at, hold_end: endRef }, { now, holdUntil, refClosed: await holdRefClosed(db, endRef) });
-  return { ok: true, id, changed: keys.length + (fields.done === true ? 1 : 0), ...(line ? { hold: line } : {}) };
+  const after = { waiting_on: fields.waiting_on, owner_role: "owner_role" in fields ? fields.owner_role : card.owner_role, check_at: "check_at" in fields ? fields.check_at : card.check_at, hold_end: "hold_end" in fields ? fields.hold_end : card.hold_end };
+  return { ok: true, id, changed: keys.length + (fields.done === true ? 1 : 0), ...(await holdAnswer(db, fields, after, { now, holdUntil, paused: !!("paused" in fields ? fields.paused : card.paused), blocked: heldWordOf("blocked_reason" in fields ? fields.blocked_reason : card.blocked_reason) })) };
 }
 
 // An ask of one of the eight types. The parts of the type go in body as JSON; the store mints the #T number.

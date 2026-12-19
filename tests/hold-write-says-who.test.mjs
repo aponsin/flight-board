@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { makeDb } from "./helpers/d1-sqlite.mjs";
-import { createCard, updateCard, createAsk } from "../worker/board-store.mjs";
+import { createCard, updateCard, createAsk, writeEvidence } from "../worker/board-store.mjs";
 import { holdLine } from "../worker/board-rules.mjs";
 import { isHeldBy } from "../worker/held-by.mjs";
 import { dispatchRun, dispatchInput } from "../collector/store-dispatch.mjs";
@@ -166,7 +166,7 @@ test("holdLine is pure: nothing for no write, an empty card or empty words", () 
 // whether Checker and the owner are sent it. What the line says about each must be what they do.
 const ROSTER = ["Manager", "Boardsmith", "Builder", "Checker", "Security"], idle = { state: "idle", lastActivityAt: T - 2 * 60e3, since: T - 2 * 60e3 };
 const viewFor = (dbRow, ev, extraCards = []) => ({
-  cards: [{ id: "hold-card", num: 1, owner_role: "Boardsmith", review_level: "Quick", paused: 0, dropped: 0, repo: "", queue_pos: 1, updated_at: T - 60e3, waiting_on: dbRow.waiting_on, check_at: dbRow.check_at, hold_end: dbRow.hold_end }, ...extraCards],
+  cards: [{ id: "hold-card", num: 1, owner_role: "Boardsmith", review_level: "Quick", paused: dbRow.paused ?? 0, blocked_reason: dbRow.blocked_reason ?? null, dropped: 0, repo: "", queue_pos: 1, updated_at: T - 60e3, waiting_on: dbRow.waiting_on, check_at: dbRow.check_at, hold_end: dbRow.hold_end }, ...extraCards],
   asks: [], stackSwitch: [{ repo: "board", stack: false, set_by: "default", set_at: 0 }],
   evidence: { agents: { readAt: T - 5_000, value: { Boardsmith: idle, Builder: idle, Checker: idle, Manager: idle, Security: idle } }, "cards.hold-card": { value: ev, readAt: T - 5_000 } },
 });
@@ -194,25 +194,30 @@ test("the line says what the dispatch does, for each kind of hold and each wordi
     "a check date already past": { check_at: T - HOUR },
     "a hold_end that has closed": { hold_end: "other-card", closed: true },
     "a past check date and an open hold_end": { check_at: T - HOUR, hold_end: "other-card" },
+    // #C1470 (Checker 2): the dispatch skips a paused card and a blocked one for every role
+    "a paused card": { pre: { paused: true, next_note: "paused for now" } },
+    "a card blocked by an earlier write": { pre: { blocked_reason: "waiting for a part", check_at: T - HOUR, next_note: "blocked on a part" } },
+    "a blocked card whose end has passed": { blocked_reason: "waiting for a part", check_at: T - HOUR, next_note: "blocked on a part" },
   };
   const wordings = ["no role in these words", "Checker: Full review", "Boardsmith: next"];
   let compared = 0;
   for (const [endName, end] of Object.entries(ends)) {
     for (const words of wordings) {
       const { db } = await mk();
-      const { closed, ...endFields } = end;
+      const { closed, pre, ...endFields } = end;
+      if (pre) assert.equal((await write(db, pre)).ok, true);
       // a hold_end naming a card that is already closed is refused, so the hold is written while the card is open, the card closes, and the words are written again (the stored hold_end is read)
       if (closed) { await write(db, { waiting_on: "first words", ...endFields }); assert.equal((await updateCard(db, T, "Manager", { id: "other-card", done: true, done_evidence: "https://example.com/done" })).ok, true); }
       const r = await write(db, closed ? { waiting_on: words } : { waiting_on: words, ...endFields }, "Manager");
       assert.equal(r.ok, true, JSON.stringify(r));
-      const row = await db.prepare("SELECT waiting_on, check_at, hold_end FROM cards WHERE id = 'hold-card'").first();
+      const row = await db.prepare("SELECT waiting_on, check_at, hold_end, paused, blocked_reason FROM cards WHERE id = 'hold-card'").first();
       const extra = closed ? [{ id: "other-card", num: 2, owner_role: "Boardsmith", review_level: "Quick", paused: 0, dropped: 0, repo: "", queue_pos: 2, updated_at: T - 60e3, done_at: T - 1000 }] : [];
       const sent = sentTo(row, extra), says = claim(r.hold);
       assert.deepEqual({ Checker: !sent.Checker, Boardsmith: !sent.Boardsmith }, says, `${endName} / "${words}": the line says ${JSON.stringify(says)}; the dispatch sent it to ${JSON.stringify(sent)}\n${r.hold}`);
       compared++;
     }
   }
-  assert.equal(compared, 21);
+  assert.equal(compared, 30);
 });
 
 test("card_update's waiting_on field says what an unlabelled waiting_on does", () => {
@@ -221,4 +226,80 @@ test("card_update's waiting_on field says what an unlabelled waiting_on does", (
   assert.ok(line.includes("waiting_on: { type: \"string\", description: \""), "waiting_on carries a description");
   assert.ok(line.includes("start with no role, or another role's name, HOLD the card"));
   assert.ok(line.includes("A progress note is not a waiting_on: write it in next_note"));
+});
+
+// #C1470 (Security's INFO on 008e4fcd): the line is read after the row is saved, so a failing read must not fail the save, and a write with no waiting_on reads nothing.
+const watched = (db) => {
+  const state = { reads: [], fail: false };
+  const READ = /FROM asks WHERE id = \?|SELECT dropped, done_at FROM cards WHERE id = \?/;
+  const proxy = new Proxy(db, { get(t, k) { if (k !== "prepare") return Reflect.get(t, k, t); return (sql) => { if (READ.test(sql)) { state.reads.push(sql); if (state.fail) throw new Error("the read failed"); } return t.prepare(sql); }; } });
+  return { proxy, state };
+};
+test("a read that fails after the save still answers ok, with the save in place and no line", async () => {
+  const { db } = await mk();
+  assert.equal((await write(db, { waiting_on: "waiting on the owner", hold_end: "other-card" })).ok, true);
+  const { proxy, state } = watched(db);
+  state.fail = true;
+  const r = await updateCard(proxy, T, "Manager", { id: "hold-card", waiting_on: "Checker: Full review", next_note: "saved anyway" });
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.equal("hold" in r, false, "no line when the read fails");
+  assert.ok(state.reads.length > 0, "the read was tried");
+  const row = await db.prepare("SELECT waiting_on, next_note FROM cards WHERE id = 'hold-card'").first();
+  assert.deepEqual(row, { waiting_on: "Checker: Full review", next_note: "saved anyway" }, "the save is in place");
+});
+
+test("a write that does not set waiting_on makes no such read, even on a card with a stored hold_end", async () => {
+  const { db } = await mk();
+  assert.equal((await write(db, { waiting_on: "waiting on the owner", hold_end: "other-card" })).ok, true);
+  const { proxy, state } = watched(db);
+  state.fail = true;
+  const r = await updateCard(proxy, T, "Manager", { id: "hold-card", next_note: "just a note" });
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.deepEqual(state.reads, [], "no read for a write with no waiting_on");
+  const plain = await createCard(proxy, T, "Manager", { id: "made-plain2", title: "t", owner_role: "Boardsmith", repo: "flight-board" });
+  assert.equal(plain.ok, true);
+  assert.deepEqual(state.reads, [], "none on create either");
+});
+
+// What closes a hold_end: an ask that is closed or outdated, a card that is dropped, done or live. Each is written open, closed, and the words written again: the line says the hold stays until Manager lifts it.
+test("a hold_end whose ask is closed or outdated, or whose card is dropped, done or live, reads as closed", async () => {
+  const closes = {
+    "a closed ask": async (db, ref) => { await db.prepare("UPDATE asks SET closed_at = ? WHERE id = ?").bind(T, ref).run(); },
+    "an outdated ask": async (db, ref) => { await db.prepare("UPDATE asks SET outdated_at = ? WHERE id = ?").bind(T, ref).run(); },
+    "a dropped card": async (db) => { assert.equal((await updateCard(db, T, "Manager", { id: "other-card", dropped: true })).ok, true); },
+    "a done card": async (db) => { assert.equal((await updateCard(db, T, "Manager", { id: "other-card", done: true, done_evidence: "https://example.com/done" })).ok, true); },
+    "a live card": async (db) => { await writeEvidence(db, T, "probe", "cards.other-card", { lit: ["live"], phase: "live" }); },
+  };
+  for (const [name, close] of Object.entries(closes)) {
+    const { db } = await mk();
+    let ref = "other-card";
+    if (/ask/.test(name)) { const a = await createAsk(db, T, { type: "Action", title: "Run the pair", asked_by: "Manager", steps: ["one"], expect: "ok" }); assert.equal(a.ok, true); ref = a.id; }
+    const open = await write(db, { waiting_on: "Checker: Full review", hold_end: ref });
+    assert.ok(open.hold.includes(`until ${ref} closes`), `${name} open: ${open.hold}`);
+    await close(db, ref);
+    const after = await write(db, { waiting_on: "Checker: Full review" });
+    assert.ok(after.hold.includes(`until Manager lifts it (${ref} has closed`), `${name}: ${after.hold}`);
+  }
+});
+
+test("holdLine on a paused or blocked card: every role is held, the named one and the owner included", () => {
+  const after = { waiting_on: "Checker: Full review", owner_role: "Boardsmith", check_at: null, hold_end: null };
+  assert.match(holdLine(after, { now: T, holdUntil: T + H2, paused: true }), /every role, Boardsmith and Checker included, because the card is paused/);
+  assert.match(holdLine(after, { now: T, holdUntil: T + H2, blocked: true }), /every role, Boardsmith and Checker included, because the card is blocked/);
+  assert.match(holdLine(after, { now: T, holdUntil: T + H2 }), /Boardsmith and every role but Checker/, "neither: the words decide");
+});
+
+test("a card created paused or blocked answers that every role is held", async () => {
+  const db = makeDb();
+  const paused = await createCard(db, T, "Manager", { id: "new-paused", title: "t", owner_role: "Boardsmith", repo: "flight-board", waiting_on: "Checker: Full review", paused: true, next_note: "later" });
+  assert.equal(paused.ok, true, JSON.stringify(paused));
+  assert.match(paused.hold, /every role, Boardsmith and Checker included, because the card is paused/);
+  const blocked = await createCard(db, T, "Manager", { id: "new-blocked", title: "t", owner_role: "Boardsmith", repo: "flight-board", waiting_on: "Checker: Full review", blocked_reason: "a part", check_at: T + HOUR, next_note: "blocked" });
+  assert.equal(blocked.ok, true, JSON.stringify(blocked));
+  assert.match(blocked.hold, /every role, Boardsmith and Checker included, because the card is blocked/);
+});
+
+test("heldFromRole is gone: nothing exports an unused twin of the dispatch's reading", async () => {
+  const rules = await import("../worker/board-rules.mjs");
+  assert.equal("heldFromRole" in rules, false);
 });
