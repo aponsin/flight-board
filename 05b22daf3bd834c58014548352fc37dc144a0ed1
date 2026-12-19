@@ -1,0 +1,1 @@
+LOOK-OK #C1471, by diff: page/ and scripts/build-page.mjs are identical to 54cf300b, which was rendered and signed (F1 and F2 fixed). The only differences are #C1472 (Worker and tests), already on main.
