@@ -1,0 +1,2 @@
+PASS #C1474 and #C1476, line from 78f171e1426113266b63ba545fb6df9e0553fd5b. F8-F14 fixed. Suite 4171 pass, 0 fail, 1 skipped; mutation 15/17 on what changed since 28fb6c07549a. LOW F15 (a restart flag that changes while a pack is offered) and INFO sent to Boardsmith.
+signed-by: Checker 2
