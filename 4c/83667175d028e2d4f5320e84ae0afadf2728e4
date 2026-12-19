@@ -1,2 +1,2 @@
-FINDINGS F1 MEDIUM: the guard ends when the profile folder is missing without looking whether the browser still runs, so Chrome stays for good when the folder goes first: a killed test whose suite then removes its temp folder (3 of 5 tries), process.exit or an uncaught error under the suite's preload (each time). Suite 4105 pass, 0 fail, 1 skipped; mutation 9/11 on the card's own tests.
+PASS member of #C1473, reviewed whole at 81bc79a1c960db79d3ec8cd2f19ec03463526d07; replaces my FINDINGS F1, fixed in the tip
 signed-by: Checker 2
