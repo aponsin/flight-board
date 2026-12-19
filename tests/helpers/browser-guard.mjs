@@ -2,7 +2,7 @@
 // cleanup, and the headless Chrome and its rb-… profile folder stayed on the machine for hours (2026-12-18). The guard is a small process of its own that watches the test process:
 // the moment that one is gone it stops the browser, by its process id, and removes the browser's profile folder, and no other process or folder.
 // It stops only processes whose command line carries --user-data-dir=<this folder> (the browser and its helpers; a process id that was reused by something else is left alone), and it
-// removes only a folder whose name starts with rb- under the temp folder. It ends by itself once the folder is gone (the normal stop removed it), and after ten minutes at the latest.
+// removes only a folder whose name starts with rb- under the temp folder. While the test process lives it ends by itself once the folder is gone and no process carries it (the normal stop removed both); once the test process is gone it always sweeps, whether or not the folder is still there; ten minutes at the latest.
 import { spawn } from "node:child_process";
 import { realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -17,8 +17,10 @@ const withDir = () => spawnSync("ps", ["-axo", "pid=,command="], { encoding: "ut
 const mine = () => { try { return basename(dir).startsWith("rb-") && realpathSync(dirname(dir)) === realpathSync(temp); } catch (e) { return false; } };
 const end = Date.now() + 600000;
 const tick = setInterval(() => {
-  if (!existsSync(dir) || Date.now() > end) { process.exit(0); }
-  if (alive(parent)) return;
+  if (Date.now() > end) { process.exit(0); }
+  // While the test process lives nothing is touched. The guard then ends only when the folder is gone AND no process carries it any more (the normal stop removed both); a folder removed first,
+  // with the browser still running, is watched on, because the browser writes it again and the test process can still be killed (Checker 2).
+  if (alive(parent)) { if (!existsSync(dir) && !withDir().length) process.exit(0); return; }
   clearInterval(tick);
   // The browser and its helper processes (each carries the folder) are stopped by process id, then the folder is removed; a browser that is still dying can write into it, so this is tried again.
   let tries = 0;
