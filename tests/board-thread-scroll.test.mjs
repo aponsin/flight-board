@@ -88,5 +88,5 @@ test("each box keeps its own place, a new box starts at the newest and a box tha
 test("both redraw paths take the place before they draw and put it back after", () => {
   assert.match(script, /function keep\(el,draw\)\{const back=histSave\(\),/);
   assert.match(script, /draw\(\);restoreFolds\(el,open\);(?:applySending\(\);)?back\(\);/);
-  assert.match(script, /function anchored\(draw\)\{const row=anchorRow\(\),back=histSave\(\);[\s\S]*?draw\(\);back\(\);/);
+  assert.match(script, /function anchored\(draw\)\{const inBox=[\s\S]*?,back=histSave\(\);[\s\S]*?draw\(\);back\(\);/);
 });
