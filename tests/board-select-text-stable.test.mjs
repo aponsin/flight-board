@@ -81,7 +81,7 @@ test("without a DOM to patch (a bare element), the html is written as before", (
 });
 
 test("the busy parts draw through patchHtml: the board, the done list, the threads, Needs you, the team notes and the resolved list", () => {
-  for (const re of [/patchHtml\(\$\("board"\)/, /patchHtml\(\$\("doneboard"\)/, /patchHtml\(el,threadsHtml/, /patchHtml\(el,queueHtml/, /patchHtml\(el,teamHtml/, /patchHtml\(el,resolvedHtml/]) assert.match(script, re, String(re));
+  for (const re of [/patchHtml\(\$\("board"\)/, /patchHtml\(\$\("doneboard"\)/, /patchHtml\(el,threadsHtml/, /patchHtml\(el,top\+queueHtml/, /patchHtml\(el,teamHtml/, /patchHtml\(el,resolvedHtml/]) assert.match(script, re, String(re));
 });
 
 // ---- (2) the hold, on the page's own script ----

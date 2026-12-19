@@ -33,7 +33,7 @@ function world({ live = true, seen = null, messages = [] } = {}) {
   };
   w.mkRow = mkRow;
   const ctx = { document: { querySelectorAll: (sel) => (String(sel).startsWith("details") ? w.rows : w.btns), addEventListener() {}, createElement: () => ({ attrs: {}, children: [], className: "", textContent: "", setAttribute(k, v) { this.attrs[k] = v; }, appendChild(c) { this.children.push(c); this.kids = (this.kids || 0) + 1; } }) },
-    liveOn: () => w.live, wakeSeen: () => w.seen, threadOf: (id) => w.messages.filter((m) => !m.thread || m.thread === id), isT: (n) => typeof n === "number", OWNER, Map, Set, Date, Array, String };
+    liveOn: () => w.live, wakeSeen: () => w.seen, threadOf: (id) => w.messages.filter((m) => !m.thread || m.thread === id), isT: (n) => typeof n === "number", num: (v) => (typeof v === "number" && isFinite(v) ? v : null), OWNER, Map, Set, Date, Array, String };
   vm.createContext(ctx); vm.runInContext(fragment, ctx);
   const run = (code) => vm.runInContext(code, ctx);
   return { w, run, mark: (id, at) => run(`markSending(${JSON.stringify(id)},${at})`), apply: (now) => run(`applySending(${now})`), folds: () => run("folds"), size: () => run("sending.size") };
