@@ -222,6 +222,167 @@ describe("a new answer in a thread of his", { skip: SKIP, timeout: 180000 }, () 
       await page.close();
     });
 
+    // Security R1a / R1b and Manager's one rule: a press is ignored for a moment when a control that was on screen has moved, whatever moved it, and for every control that saves with one press.
+    const sleepMs = (ms) => new Promise((r) => setTimeout(r, ms));
+    const decideAsk = (id, since) => ({ id, kind: "decision", since: ago(since), text: `Which way ${id}?`, from: "Manager", options: [{ key: "A", label: "Yes" }, { key: "B", label: "No" }] });
+    const doneAsk = (id, since) => ({ id, kind: "action", since: ago(since), text: `Do ${id}`, from: "Manager", steps: ["Open the board"] });
+    const countPresses = (page, sel) => page.eval(`window.__presses = 0; document.addEventListener("click", (e) => { if (e.target.closest && e.target.closest(${JSON.stringify(sel)})) window.__presses++; })`);
+
+    test(`${name} width: a thread already on top that gets a longer answer moves the rows below it, and a press right after is not taken (Security R1a)`, async () => {
+      const page = await browser.open({ width, height, seed: { threads, messages: base, waiting: [decideAsk("t910", 6), decideAsk("t911", 5)] } });
+      await page.waitFor(`document.querySelector('#waiting details[data-id="t911"]')`, "the first draw");
+      await page.eval(`markSending("t-100")`);
+      await sleepMs(100);
+      await feedMessages(page, [answer(1, "t-100", Date.now(), "short")]);
+      await page.waitFor(`document.querySelector('#waiting details[data-id="th-t-100"]')&&document.querySelector('#waiting details[data-id="th-t-100"]').open`, "the answer on top, open");
+      await sleepMs(900);
+      await countPresses(page, "#waiting button.opt");
+      const before = await order(page);
+      await feedMessages(page, [answer(1, "t-100", Date.now() - 1000, "short"), answer(2, "t-100", Date.now(), Array.from({ length: 8 }, (_, i) => `line ${i + 1} of a long answer`).join("\n\n"))]);
+      await page.waitFor(`document.querySelector('#waiting details[data-id="th-t-100"]').textContent.includes("line 8")`, "the longer answer drawn");
+      assert.deepEqual(await order(page), before, "no row changed place or open state: only their position moved");
+      await page.eval(`document.querySelector('#waiting details[data-id="t910"] button.opt').click()`);
+      assert.equal(await page.eval(`window.__presses`), 0, "a press right after the rows below moved is not taken");
+      await sleepMs(900);
+      await page.eval(`document.querySelector('#waiting details[data-id="t910"] button.opt').click()`);
+      assert.equal(await page.eval(`window.__presses`), 1, "a moment later it is");
+      assert.deepEqual(page.problems, [], "the page logged no errors");
+      await page.close();
+    });
+
+    test(`${name} width: Done is guarded as the options are, and a redraw that moves nothing, or his own scrolling, blocks no press (Security R1b)`, async () => {
+      const page = await browser.open({ width, height, seed: { threads, messages: base, waiting: [doneAsk("t920", 7), doneAsk("t921", 6), doneAsk("t922", 5)] } });
+      await page.waitFor(`document.querySelector('#waiting details[data-id="t922"]')`, "the first draw");
+      await page.eval(`["t920","t921","t922"].forEach(id=>{const d=document.querySelector('#waiting details[data-id="'+id+'"]');d.open=true})`);
+      await sleepMs(900);
+      await countPresses(page, `#waiting [data-act="done"]`);
+      // Nothing moved: the same data again, a redraw, and the press is taken at once.
+      await page.feed("waiting", [doneAsk("t920", 7), doneAsk("t921", 6), doneAsk("t922", 5)]);
+      await sleepMs(100);
+      await page.eval(`document.querySelector('#waiting details[data-id="t921"] [data-act="done"]').click()`);
+      assert.equal(await page.eval(`window.__presses`), 1, "a redraw that moved nothing blocks no press");
+      await sleepMs(900); // his own press changed the rows too: a press right after that is held as well
+      // His own scrolling is not a move.
+      await page.eval(`document.body.style.minHeight="4000px"`);
+      await sleepMs(100);
+      // a redraw and, a few milliseconds later, his scroll: the later checks of that draw (a frame, 150 ms) must not read the scroll as a move
+      await page.feed("waiting", [{ ...doneAsk("t920", 7), text: "Do t920, edited" }, doneAsk("t921", 6), doneAsk("t922", 5)]);
+      await page.waitFor(`document.body.innerText.includes("edited")`, "the edit drawn");
+      await page.eval(`window.scrollTo(0,60)`);
+      await sleepMs(300);
+      await page.eval(`document.querySelector('#waiting details[data-id="t922"] [data-act="done"]').click()`);
+      assert.equal(await page.eval(`window.__presses`), 2, "scrolling is not a move");
+      // A thread arrives above: every row moves, and Done is not taken.
+      await page.eval(`window.scrollTo(0,0)`);
+      await page.eval(`markSending("t-100")`);
+      await sleepMs(100);
+      await feedMessages(page, [answer(1, "t-100", Date.now())]);
+      await page.waitFor(`document.querySelector('#waiting details[data-id="th-t-100"]')`, "the answer drawn above the asks");
+      await page.eval(`document.querySelector('#waiting details[data-id="t920"] [data-act="done"]').click()`);
+      assert.equal(await page.eval(`window.__presses`), 2, "Done right after the rows moved is not taken");
+      await sleepMs(900);
+      await page.eval(`document.querySelector('#waiting details[data-id="t920"] [data-act="done"]').click()`);
+      assert.equal(await page.eval(`window.__presses`), 3, "and a moment later it is");
+      await page.close();
+    });
+
+    test(`${name} width: a reply in a card's own thread on the board reads it: the pill goes, a failed send keeps it (Checker 2's F6)`, async () => {
+      const card = { id: "c-777", name: "A card with a thread", status: "active", who: "Manager", num: 777, phase: "build", createdAt: NOW - 3600000 };
+      const page = await browser.open({ width, height, seed: { threads, messages: base, waiting: [ask], initiatives: [card] } });
+      await page.waitFor(`document.querySelector('#board details.i-thread[data-id="ith-c-777"]')`, "the card's thread row on the board");
+      await sleepMs(50);
+      await page.feed("messages", [...base, { id: "cm1", thread: "c-777", from: "Manager", text: "card answer", at: Date.now() + 5 }]);
+      await page.waitFor(`newReplies("c-777").length===1`, "the new reply counted");
+      await page.waitFor(`document.querySelector('#board .newpill')`, "the pill drawn");
+      await page.eval(`document.querySelector('#board details.i-thread[data-id="ith-c-777"]').open=true`);
+      await page.waitFor(`document.querySelector('#board details.i-thread[data-id="ith-c-777"]').textContent.includes("card answer")`, "the reply drawn in the open thread");
+      await sleepMs(60);
+      // A failed send reads nothing.
+      await page.eval(`markSending("c-777");clearSending("c-777", true)`);
+      assert.equal(await page.eval(`newReplies("c-777").length`), 1, "a failed send leaves the reply new");
+      await page.eval(`document.querySelector('#board details.i-thread[data-id="ith-c-777"]').open=true`);
+      await sleepMs(60);
+      // A send that goes reads what was drawn.
+      await page.eval(`markSending("c-777");applySending(Date.now()+SENDING_MAX+1)`);
+      assert.equal(await page.eval(`newReplies("c-777").length`), 0, "the reply he saw is read");
+      await page.waitFor(`!document.querySelector('#board .newpill')`, "the pill gone");
+      assert.deepEqual(page.problems, [], "the page logged no errors");
+      await page.close();
+    });
+
+    test(`${name} width: a control that was on screen and is gone, with another at its place and nothing else moved, holds the press (Security R1)`, async () => {
+      const page = await browser.open({ width, height, seed: { threads, messages: base, waiting: [decideAsk("t910", 6), decideAsk("t911", 5)] } });
+      await page.waitFor(`document.querySelector('#waiting details[data-id="t911"]')`, "the first draw");
+      await sleepMs(900);
+      await countPresses(page, "#waiting button.opt");
+      // t910 is called off and t912, an ask of the same shape, takes its place: the other ask does not move.
+      await page.feed("waiting", [decideAsk("t912", 6), decideAsk("t911", 5)]);
+      await page.waitFor(`document.querySelector('#waiting details[data-id="t912"]')&&!document.querySelector('#waiting details[data-id="t910"]')`, "the swap drawn");
+      await page.eval(`document.querySelector('#waiting details[data-id="t912"] button.opt').click()`);
+      assert.equal(await page.eval(`window.__presses`), 0, "a press where another control stood a moment ago is not taken");
+      await sleepMs(900);
+      await page.eval(`document.querySelector('#waiting details[data-id="t912"] button.opt').click()`);
+      assert.equal(await page.eval(`window.__presses`), 1, "later it is");
+      await page.close();
+    });
+
+    // Security's matrix: every kind of one-press button in a Needs you row, when a thread arrives above it and when an open thread on top grows.
+    test(`${name} width: every kind of saving button is held right after the rows move, whether a thread arrives or an open one grows (Security R1, R1a, R1b)`, async () => {
+      const kinds = [["button.opt", "a decision's option"], [`[data-act="ok"]`, "OK"], [`[data-act="change"]`, "Change"], [`[data-act="done"]`, "Done"], [`[data-act="help"]`, "Help"], [`[data-act="ack"]`, "Ack"]];
+      const waitingList = [decideAsk("t910", 9), { id: "t914", kind: "decision", since: ago(8), text: "OK or change?", from: "Manager" }, doneAsk("t912", 7), { id: "t913", kind: "answer", since: ago(6), text: "An answer to ack", from: "Manager" },
+        { id: "t915", kind: "action", since: ago(5), text: "Called off", from: "Manager", steps: ["x"], outdated: { by: "Manager", reason: "replaced" } }];
+      for (const scenario of ["arrives", "grows"]) {
+        const page = await browser.open({ width, height, seed: { threads, messages: base, waiting: waitingList } });
+        await page.waitFor(`document.querySelector('#waiting details[data-id="t915"]')`, "the first draw");
+        await page.eval(`document.querySelectorAll('#waiting > details[data-id]').forEach(d=>{d.open=true})`);
+        await sleepMs(900);
+        await page.eval(`window.__held = {}; ${JSON.stringify(kinds.map((k) => k[0]))}.forEach(s=>{window.__held[s]=0}); document.addEventListener("click", (e) => { for (const s of Object.keys(window.__held)) if (e.target.closest && e.target.closest("#waiting " + s)) window.__held[s]++ })`);
+        await page.eval(`markSending("t-100")`);
+        await sleepMs(100);
+        if (scenario === "grows") {
+          await feedMessages(page, [answer(1, "t-100", Date.now(), "short")]);
+          await page.waitFor(`document.querySelector('#waiting details[data-id="th-t-100"]')&&document.querySelector('#waiting details[data-id="th-t-100"]').open`, "the answer on top, open");
+          await sleepMs(900);
+          await page.eval(`document.querySelectorAll('#waiting > details[data-id]').forEach(d=>{if(!d.open)d.open=true})`);
+          await sleepMs(100);
+          await feedMessages(page, [answer(1, "t-100", Date.now() - 1000, "short"), answer(2, "t-100", Date.now(), Array.from({ length: 8 }, (_, i) => `line ${i + 1} of a long answer`).join("\n\n"))]);
+          await page.waitFor(`document.querySelector('#waiting details[data-id="th-t-100"]').textContent.includes("line 8")`, "the longer answer drawn");
+        } else {
+          await feedMessages(page, [answer(1, "t-100", Date.now())]);
+          await page.waitFor(`document.querySelector('#waiting details[data-id="th-t-100"]')`, "the answer drawn above the asks");
+        }
+        for (const [sel, what] of kinds) {
+          const there = await page.eval(`[...document.querySelectorAll(${JSON.stringify("#waiting " + sel)})].filter(b=>b.getBoundingClientRect().width>0).length`);
+          assert.ok(there > 0, `${what}: a button of this kind is drawn (${scenario})`);
+          await page.eval(`document.querySelector(${JSON.stringify("#waiting " + sel)}).click()`);
+          assert.equal(await page.eval(`window.__held[${JSON.stringify(sel)}]`), 0, `${what}: a press right after the rows moved is not taken (${scenario})`);
+        }
+        await sleepMs(900);
+        await page.eval(`document.querySelector("#waiting button.opt").click()`);
+        assert.equal(await page.eval(`window.__held["button.opt"]`), 1, `a moment later a press is taken (${scenario})`);
+        await page.close();
+      }
+    });
+
+    test(`${name} width: a shut copy of a thread never marks an answer read, and a failed send leaves nothing to read later (Checker 2)`, async () => {
+      const card = { id: "c-778", name: "Another card", status: "active", who: "Manager", num: 778, phase: "build", createdAt: NOW - 3600000 };
+      const page = await browser.open({ width, height, seed: { threads, messages: base, waiting: [ask], initiatives: [card] } });
+      await page.waitFor(`document.querySelector('#board details.i-thread[data-id="ith-c-778"]')`, "the card's thread row");
+      await sleepMs(50);
+      const at = Date.now() + 5;
+      await page.feed("messages", [...base, { id: "cm2", thread: "c-778", from: "Manager", text: "card answer", at }]);
+      await page.waitFor(`newReplies("c-778").length===1`, "the new reply");
+      await page.eval(`document.querySelector('#board details.i-thread[data-id="ith-c-778"]').open=true`);
+      await page.waitFor(`document.querySelector('#board details.i-thread[data-id="ith-c-778"]').textContent.includes("card answer")`, "drawn");
+      // a shut copy of the same thread, in another list, holding a newer word that was never drawn for him
+      await page.eval(`(()=>{const d=document.createElement("details");d.dataset.id="th-c-778";d.innerHTML='<summary>copy</summary><div class="t-msg" data-at="${at + 99999}">never seen</div>';document.body.appendChild(d)})()`);
+      await page.eval(`markSending("c-778")`);
+      assert.ok(await page.eval(`sentRead.get("c-778")`) <= at, "read up to the open row's words, not the shut copy's");
+      await page.eval(`clearSending("c-778", true)`);
+      assert.equal(await page.eval(`sentRead.has("c-778")`), false, "a failed send keeps nothing to read later");
+      await page.close();
+    });
+
     test(`${name} width: with a box in use at the top of the page a redraw still holds the row in place; with none it stays at the top (Security's survivor)`, async () => {
       const page = await browser.open({ width, height, seed });
       await page.waitFor(`document.querySelector('#waiting details[data-id="t900"]')`, "the first draw");
@@ -277,4 +438,20 @@ describe("a new answer in a thread of his", { skip: SKIP, timeout: 180000 }, () 
       await page.close();
     });
   }
+});
+
+// Manager's rule on #C1471: every <button> with a data- attribute in the page is either a control that saves with one press (the page's ONE_PRESS_ATTRS, which the press guard covers) or one that only navigates or copies.
+// A new button with an attribute in neither list fails here, so a new one-press control cannot go without the guard.
+test("every button's data- attribute is classed: guarded one-press control or navigation", async () => {
+  const { readFileSync } = await import("node:fs");
+  const html = readFileSync(new URL("../page/board.template.html", import.meta.url), "utf8");
+  const guarded = JSON.parse(/const ONE_PRESS_ATTRS=(\[[^\]]*\])/.exec(html)[1]);
+  const navigation = ["data-v3", "data-sclear", "data-series", "data-copy", "data-attach", "data-full", "data-unattach", "data-save", "data-focus", "data-evdiff", "data-trename", "data-rmore", "data-tab", "data-tclear", "data-tcancel", "data-no", "data-yes",
+    // arguments of a control, not a control of their own
+    "data-n", "data-head", "data-cap", "data-choice", "data-where", "data-id", "data-dir", "data-on", "data-num", "data-coll", "data-name", "data-type", "data-csend"];
+  const seen = new Set();
+  for (const m of html.matchAll(/<button\b[^>]*>/g)) for (const a of m[0].matchAll(/\s(data-[a-z0-9]+)\b/g)) seen.add(a[1]);
+  const unclassed = [...seen].filter((a) => !guarded.includes(a) && !navigation.includes(a));
+  assert.deepEqual(unclassed, [], "a button carries a data- attribute that is neither guarded nor listed as navigation");
+  for (const a of guarded) assert.ok(seen.has(a), `${a} is in ONE_PRESS_ATTRS but no button carries it`);
 });

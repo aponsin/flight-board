@@ -96,7 +96,7 @@ test("#C363: switching tabs clears the box, and the tab it filtered is drawn who
 test("#C363: each key waits for the next (one redraw for a word typed quickly), and the search text is built once per data update", () => {
   assert.match(page, /const SEARCH_WAIT=150;/);
   assert.match(page, /function setSearch\(q\)\{clearTimeout\(searchTimer\);searchTimer=setTimeout\(\(\)=>searchNow\(q\),SEARCH_WAIT\)\}/);
-  assert.match(page, /function renderAll\(\)\{qText\.clear\(\);/, "every data update builds it again");
+  assert.match(page, /function renderAllDraw\(\)\{qText\.clear\(\);/, "every data update builds it again");
   const b = loadNames(["threadText"]);
   Object.assign(b.state, { messages: [msg("t-1", "Owner", "First", T)], threads: [] });
   assert.match(b.threadText("t-1"), /first/);
