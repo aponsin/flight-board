@@ -1,0 +1,2 @@
+PASS #C1482 fold-data-fragments-1219, line from 4efff6f8bdb030afa79f458155df59532002b295: the fold redone on its base gives the same tree, byte for byte; suite 4215: 4214 pass, 0 fail, 1 skipped. Main has moved to 18b3a85c107d51c00a95784b6fa8d7865481b8b0: needs a re-cut to land
+signed-by: Checker 2
