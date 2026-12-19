@@ -1,0 +1,2 @@
+PASS #C1481 refused-auto-push-says-so, line from 4efff6f8bdb030afa79f458155df59532002b295 (#C1480): real commits through the real hooks; suite 4223: 4222 pass, 0 fail, 1 skipped; mutation 9/11 (A2, B3 INFO). LOW, not blocking: after a fix pushed by hand the next commit still says not on origin, once; a program that pipes git commit's stderr now waits for the push
+signed-by: Checker 2
