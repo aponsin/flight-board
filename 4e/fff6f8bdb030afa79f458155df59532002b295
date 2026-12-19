@@ -1,0 +1,2 @@
+PASS #C1480 restart-unknown-said-plainly, line from 93a47c52a927d80cc1aeb0509801833aa3f938f4: all 23 git reads failed one at a time, none swaps the open ask; suite 4215: 4214 pass, 0 fail, 1 skipped; mutation 6/7 (B2 survives, INFO: no test pins the reason's words when a new ask is written)
+signed-by: Checker 2
