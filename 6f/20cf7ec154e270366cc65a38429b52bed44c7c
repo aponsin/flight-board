@@ -1,0 +1,2 @@
+PASS #C1484 scan-reads-names-too, line from 58d2f8e2abd26de677b979a30ca1f9cb798c2d5b: F1 fixed, checked with real pushes through the real hook; no real file, path, branch or note name is refused with the real list; suite 4234: 4233 pass, 0 fail, 1 skipped; mutation 21/22 (A7 survives, INFO: no test of a run-together entry of exactly 6)
+signed-by: Checker 2
