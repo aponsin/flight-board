@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { execFileSync, spawnSync } from "node:child_process";
-import { refusalWords, refusalLine, wipPush, REFUSED_FILE } from "../scripts/post-commit-push.mjs";
+import { refusalWords, refusalLine, wipPush, keptHolds, REFUSED_FILE } from "../scripts/post-commit-push.mjs";
 import { missingTrailers } from "../scripts/trailer-check.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -136,13 +136,74 @@ test("the hook no longer throws its output away, and the script writes only to s
   assert.ok(!/console\.log|process\.stdout/.test(src), "nothing on stdout");
 });
 
-test("the push that runs detached (the real hook's way): a refusal kept from an earlier commit is shown at the next commit, and the detached push's own refusal reaches stderr too", () => {
+const waitFor = (f, ms = 15000) => { const t = Date.now(); while (Date.now() - t < ms) { if (f()) return true; spawnSync("sleep", ["0.1"]); } return false; };
+
+test("the push that runs detached (the real hook's way): the commit returns without its line, the child records the refusal, and the next commit shows it (#C1483)", () => {
   const s = scratch();
   s.g(["checkout", "-qb", "build/thing"]);
   const detached = { FB_WIP_PUSH_SYNC: "" }; // anything but "1": the push runs after the hook has returned
   const bad = s.commit(NO_TRAILER, detached);
-  assert.match(bad.out, /Not on origin: the push of [0-9a-f]{7} to build\/thing was refused - the trailer check/, "the detached child's own line");
-  assert.ok(existsSync(s.keptFile()), "kept");
+  assert.ok(!/Not on origin/.test(bad.out), "the detached child writes nothing to the commit's streams");
+  assert.ok(waitFor(() => existsSync(s.keptFile())), "the child kept the refusal in .git");
   const next = s.commit(GOOD(2), detached);
-  assert.match(next.out, /\(from an earlier commit, still not on origin\) Not on origin/, "and shown again at the next commit, before its own push is known");
+  assert.match(next.out, /\(from an earlier commit, still not on origin\) Not on origin: the push of [0-9a-f]{7} to build\/thing was refused - the trailer check/, "shown at the next commit");
+});
+
+test("a commit read through a pipe never waits for the push: a slow origin costs the commit nothing (#C1483, Checker 2 LOW)", () => {
+  const s = scratch();
+  s.g(["checkout", "-qb", "build/thing"]);
+  // origin takes 5 s to accept a push
+  writeFileSync(join(s.bare, "hooks", "pre-receive"), "#!/bin/sh\nsleep 5\nexit 0\n"); chmodSync(join(s.bare, "hooks", "pre-receive"), 0o755);
+  const t = Date.now();
+  const c = s.commit(GOOD(1), { FB_WIP_PUSH_SYNC: "" }); // spawnSync reads stdout and stderr through pipes, as an agent's shell tool does
+  const took = Date.now() - t;
+  assert.ok(took < 3000, `the commit returned in ${took} ms with a 5 s origin`);
+  assert.equal(c.out, "");
+  assert.ok(waitFor(() => s.remote("refs/heads/build/thing") === c.sha), "and the push still happened afterwards");
+});
+
+test("a kept refusal is dropped once it no longer holds: fixed by amend and pushed by hand, the next commit does not show it (#C1483, Checker 2 LOW)", () => {
+  const s = scratch();
+  s.g(["checkout", "-qb", "build/thing"]);
+  s.commit(NO_TRAILER); // refused, kept
+  assert.ok(existsSync(s.keptFile()));
+  s.g(["commit", "-q", "--amend", "-m", GOOD(1)], { FB_NO_WIP_PUSH: "1" });
+  s.g(["push", "-q", "origin", "build/thing"]); // by hand, as the line says
+  assert.equal(s.remote("refs/heads/build/thing"), s.g(["rev-parse", "HEAD"]).trim(), "on origin");
+  assert.ok(existsSync(s.keptFile()), "the file is still there: only the next commit looks at it");
+  const next = s.commit(GOOD(2), { FB_WIP_PUSH_SYNC: "" });
+  assert.ok(!/earlier commit/.test(next.out), `not shown again: ${next.out}`);
+  assert.ok(!existsSync(s.keptFile()), "and dropped");
+  // while it still holds (the refused commit is the parent), it is shown
+  const t = scratch();
+  t.g(["checkout", "-qb", "build/other"]);
+  t.commit(NO_TRAILER);
+  const again = t.commit(GOOD(2), { FB_WIP_PUSH_SYNC: "" });
+  assert.match(again.out, /earlier commit, still not on origin/);
+});
+
+test("keptHolds: false only when the parent of the commit is already on origin's branch", () => {
+  const s = scratch();
+  s.g(["checkout", "-qb", "build/thing"]);
+  const a = s.commit(GOOD(1)).sha; // pushed through the hook
+  const b = s.commit(GOOD(2), { FB_NO_WIP_PUSH: "1" }).sha; // not pushed
+  const c = s.commit(GOOD(3), { FB_NO_WIP_PUSH: "1" }).sha;
+  assert.equal(keptHolds({ git: s.git, sha: b, branch: "build/thing" }), false, "b's parent a is on origin");
+  assert.equal(keptHolds({ git: s.git, sha: c, branch: "build/thing" }), true, "c's parent b is not");
+  assert.equal(keptHolds({ git: s.git, sha: c, branch: "build/none" }), true, "no such branch on origin: git cannot say, it holds");
+  assert.ok(a);
+});
+
+test("the content scan's own clean line is not a refusal, and a quiet failure keeps the earlier line (#C1483, Checker 2's surviving breaks)", () => {
+  assert.equal(refusalWords("Scan: 1 pushed commit(s) and 0 tag(s) clean."), null, "a clean scan line alone");
+  assert.match(refusalWords("Scan: 1 pushed commit(s) and 0 tag(s) clean.\nGroup order: nothing pushed. Start the higher card first"), /^the group order check/, "a clean scan then another check's refusal is that check's");
+  assert.match(refusalWords("Scan: 2 hit(s). Nothing pushed."), /^the content scan/);
+  const s = scratch();
+  s.g(["checkout", "-qb", "build/thing"]);
+  s.commit(NO_TRAILER);
+  const before = readFileSync(s.keptFile(), "utf8");
+  s.g(["remote", "set-url", "origin", join(s.work, "no-such-origin.git")]);
+  const quiet = s.commit(GOOD(2));
+  assert.equal(quiet.out, "", "no network: quiet");
+  assert.equal(readFileSync(s.keptFile(), "utf8"), before, "the earlier line is kept");
 });
