@@ -26,7 +26,11 @@ export function refusalWords(stderrText) {
   const t = String(stderrText ?? "");
   const tr = /^Trailer check: (\d{1,5}) commit\(s\) without a Board-Id trailer/m.exec(t);
   if (tr) return `the trailer check refused it (${tr[1]} commit(s) without a Board-Id trailer: put it in the LAST paragraph, in the same block as Co-Authored-By)`;
-  if (/^Scan refused:|^Scan: \d+ hit\(s\)/m.test(t)) return "the content scan refused it (what it found is not repeated here: run git push to see it)";
+  if (/^Scan refused:|^Scan: \d+ hit\(s\)/m.test(t)) {
+    // #C1484: which kind of name, when it was one; never the name or the word.
+    const kind = /^a branch name:|^a tag name:/m.test(t) ? "a branch or tag name" : /\(a file name\):|^a file name:/m.test(t) ? "a file name" : null;
+    return `the content scan refused it${kind ? ` (${kind})` : ""} (what it found is not repeated here: run git push to see it)`;
+  }
   if (/^Group order:/m.test(t)) return "the group order check refused it (run git push to see why)";
   return null;
 }
