@@ -571,6 +571,10 @@ export function agentStallCards(view, now, lead = "Manager") {
   return out;
 }
 
+// #C1474: a built pack that Security has not signed is a review turn for Security, as a pushed commit is: the pseudo-card `pack-review-<pack>` makes the watch print its line once.
+// `packReview` is { pack: "pc155" } or null, from the collector (collector/pack-offer.mjs packUnsigned); nothing is woken for a signed pack or when none waits.
+export const packReviewCards = (p) => (p && typeof p.pack === "string" && /^pc\d{1,6}$/.test(p.pack) ? [{ id: `pack-review-${p.pack}`, who: "Security", status: "active", num: null, waitingOn: null, turns: [{ role: "Security", phase: "ship", step: "packsign" }] }] : []);
+
 const readJson = (path) => { try { return JSON.parse(readFileSync(path, "utf8")); } catch { return null; } };
 const writeAtomic = (path, text) => { const tmp = `${path}.${process.pid}.part`; writeFileSync(tmp, text, { mode: 0o600 }); renameSync(tmp, path); };
 
@@ -639,7 +643,7 @@ export function writeLandHolds(view, { dir, now = Date.now() }) {
 }
 
 // One run over a view. Returns { wrote, why?, items }. `dir` is <stateDir>/<board>.
-export function dispatchRun(view, { dir, roster, lead, ceiling = QUOTA_CEILING_DEFAULT, now = Date.now(), log = () => {}, pairCovers = null, reviewers = null }) {
+export function dispatchRun(view, { dir, roster, lead, ceiling = QUOTA_CEILING_DEFAULT, now = Date.now(), log = () => {}, pairCovers = null, reviewers = null, packReview = null }) {
   const landing = landingFrom(readJson(join(dir, LAND_REPORT_FILE)), now);
   // #C1098: an entry whose role is not on the roster is ignored (the reviewer would never be woken), and the log says so.
   for (const [repo, role] of Object.entries(reviewers && typeof reviewers === "object" && !Array.isArray(reviewers) ? reviewers : {})) if (!Array.isArray(roster) || !roster.includes(role)) log(`dispatch: warning: collector.reviewers names ${String(role).replace(/[^A-Za-z0-9 _-]/g, "")} for ${String(repo).replace(/[^A-Za-z0-9._-]/g, "")}, which is not on the roster: that repository's checker reviews go to the phase's own lane`);
@@ -659,7 +663,7 @@ export function dispatchRun(view, { dir, roster, lead, ceiling = QUOTA_CEILING_D
   const daily = dailyCheck(state, input.agents, now);
   const fold = foldDueCheck(landing, state, input.agents, now);
   const shipci = shipCiDone(view, state, input.agents, now);
-  const r = dispatchItems({ cards: [...input.cards, ...(ship.card ? [ship.card] : []), ...(daily.card ? [daily.card] : []), ...(fold.card ? [fold.card] : []), ...(shipci.card ? [shipci.card] : []), ...agentStallCards(view, now, lead)], agents: input.agents, asked: input.asked, queues: input.queues, roster, lead, now, before: state });
+  const r = dispatchItems({ cards: [...input.cards, ...(ship.card ? [ship.card] : []), ...(daily.card ? [daily.card] : []), ...(fold.card ? [fold.card] : []), ...(shipci.card ? [shipci.card] : []), ...packReviewCards(packReview), ...agentStallCards(view, now, lead)], agents: input.agents, asked: input.asked, queues: input.queues, roster, lead, now, before: state });
   const shipCiKept = shipci.shipci && shipci.card && r.items.some((i) => i.card === shipci.card.id) && !Number.isFinite(shipci.shipci.wokenAt) ? { ...shipci.shipci, wokenAt: now } : shipci.shipci;
   const live = ship.card && r.items.some((i) => i.card === ship.card.id) && !Number.isFinite(ship.live.wokenAt) ? { ...ship.live, wokenAt: now } : ship.live;
   const day = daily.card && r.items.some((i) => i.card === daily.card.id) && !Number.isFinite(daily.daily.wokenAt) ? { ...daily.daily, wokenAt: now } : daily.daily;

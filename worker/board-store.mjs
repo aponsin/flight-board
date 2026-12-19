@@ -10,7 +10,6 @@ import { readThreads } from "./compat-threads.mjs";
 import { KNOBS, knobFrom } from "./knobs.mjs";
 import { askWakes, promiseWakes, promptWakes, watchWakes, WATCH_WAKE_PREFIX, ownerWordWakes, pushLimits } from "./push-rules.mjs";
 import { weekUsageValue, sessionWeek, WEEK_USAGE_KEY } from "../collector/week-usage.mjs";
-import { packOfferRefusal, installTitle, installCommands, packNumber, PROGRAM } from "./pack-offer.mjs";
 
 // #C997: the setting probeSilentSec (worker/knobs.mjs); this is its default.
 export const PROBE_SILENT_MS = KNOBS.probeSilentSec.default * 1000;
@@ -729,7 +728,8 @@ async function syncStalls(db, now) {
   for (const s of stalls) await db.prepare("INSERT OR IGNORE INTO stall_wakes (card_id, reason, created_at) VALUES (?, ?, ?)").bind(s.card_id, s.reason, now).run();
   // #C1097: the idle-agent stalls that are current (after the quota hold) are kept as taken rows the dispatch reads through the view (agentStallRow, board-rules.mjs);
   // a row whose stall is over goes, so a later spell starts its 30 minutes again.
-  const agentNow = waits.map(agentStallRow).filter(Boolean);
+  // #C1474: the 30-minute "landed and no pack holds it" line (landedUnbuilt) is also a turn for the card owner (Boardsmith), as an idle-agent stall is, not only a line in Manager's inbox.
+  const agentNow = [...waits, ...landed.map((l) => ({ card_id: l.card_id, role: cards.find((c) => c.id === l.card_id)?.owner_role, reason: l.reason }))].map(agentStallRow).filter(Boolean);
   for (const r of agentNow) await db.prepare("INSERT OR IGNORE INTO stall_wakes (card_id, reason, created_at, taken_at) VALUES (?, ?, ?, ?)").bind(r.card_id, r.reason, now, now).run();
   const agentKeep = new Set(agentNow.map((r) => `${r.card_id}|${r.reason}`));
   for (const r of (await db.prepare("SELECT card_id, reason FROM stall_wakes WHERE card_id LIKE ?").bind(`${AGENT_STALL}%`).all()).results) {
