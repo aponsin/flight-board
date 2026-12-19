@@ -1,2 +1,2 @@
-FINDINGS F8 HIGH: the detached build starts node by name, which the launch job's PATH does not have, so every automatic build fails. F9 MEDIUM: a hand-written UNSAFE such as 'UNSAFE pc2: bad file' leaves the pack SAFE. F10 LOW: a pack called off, closed and signed SAFE again is never offered. F11 LOW: a stale signed pack is not rebuilt, its cards read as packed. F12 LOW: old signed packs are called off again every minute for good. F1-F3 and F5-F7 fixed, F4 in part. Suite 0 fail; mutation 13/23 on the card's own tests.
+PASS member of the group reviewed whole at 6390f242d73a38a3c988ae54fddd1092ecb79dc6; replaces my FINDINGS F8-F12, fixed in 8b1cdd238f02
 signed-by: Checker 2
