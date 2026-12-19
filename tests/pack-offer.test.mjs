@@ -136,9 +136,13 @@ test("a withdrawn sign calls off that pack's open ask and nothing else; asks of 
   const w = await offerPack(db, T + MIN, { kind: "withdraw", pack: "pc156", pin: h("d", 40) });
   assert.deepEqual(w.outdated, [], "another pack's withdrawal calls nothing off");
   assert.equal((await open(db)).length, 1);
+  const answered = await offerPack(db, T + MIN + 1, offer({ pack: "pc156", pin: h("d", 40) }));
+  await answerAsk(db, T + MIN + 2, "owner", { id: answered.id, answer: "Done" });
   const done = await offerPack(db, T + 2 * MIN, { kind: "withdraw", pack: "pc155", pin: h("b", 40) });
-  assert.deepEqual(done.outdated, [a.num]);
-  assert.equal((await open(db)).length, 0);
+  assert.deepEqual(done.outdated, [], "pc155's ask was already called off by pc156; nothing else is touched");
+  const again = await offerPack(db, T + 3 * MIN, { kind: "withdraw", pack: "pc156", pin: h("d", 40) });
+  assert.deepEqual(again.outdated, [], "an ask he has answered is never called off");
+  assert.equal((await all(db)).find((r) => r.id === answered.id).outdated_at, null);
 });
 
 test("a pack with a hooks, landing or probe step carries each as its own line with its own signed hash, in the steps file's order", () => {
@@ -164,15 +168,20 @@ test("only the collector reaches it: the probe role is served, every other role 
   assert.equal((await call("probe", { ...offer(), note: "x" })).status, 422);
 });
 
-test("\"Program\" is the program's own name: no role asks, posts or closes as it, on the shared door or Manager's, and no tool is an offer tool", async () => {
+test("\"Program\" is the program's own name: no role asks, posts or closes as it, on the shared door, and no tool is an offer tool", async () => {
   const env = { DB: await board(), CONNECTOR_HASH: await sha(SECRET) };
-  const rpc = async (params, method = "tools/call") => (await (await worker.fetch(new Request(`https://board.test/mcp/${SECRET}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }) }), env, null, T, async () => null)).json()).result;
-  const names = (await rpc({}, "tools/list")).tools.map((t) => t.name);
+  const raw = async (params, method = "tools/call") => (await (await worker.fetch(new Request(`https://board.test/mcp/${SECRET}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }) }), env, null, T, async () => null)).json());
+  const names = (await raw({}, "tools/list")).result.tools.map((t) => t.name);
   assert.equal(names.some((n) => /offer|pack/.test(n)), false, "no tool reaches the offer");
-  const asAsk = { type: "Terminal", title: "Install pack pc999", asked_by: "Program", commands: ["echo hello"] };
-  const viaAs = await rpc({ name: "ask", arguments: { as: "Program", ...asAsk } });
-  assert.equal(viaAs?.isError ?? true, true, "ask as Program");
-  const claimed = await rpc({ name: "ask", arguments: { as: "Builder", ...asAsk } });
-  assert.equal(claimed?.isError ?? true, true, "asked_by Program from a role");
+  const asAsk = { type: "Terminal", title: "Install pack pc999", commands: ["echo hello"] };
+  // Writing as Program (the `as` of any tool) is no roster role: refused before the tool.
+  for (const [name, args] of [["ask", asAsk], ["post", { thread_id: "t-1", body: "hello" }], ["card_create", { id: "x-card", title: "n" }], ["ask_close", { id: "t1" }]]) {
+    const r = await raw({ name, arguments: { as: "Program", ...args } });
+    assert.match(JSON.stringify(r.error ?? r.result), /roster|reserved-name/, `${name} as Program is refused`);
+  }
+  // A role naming Program as the asker of an ask is refused by the reserved name itself.
+  const claimed = await raw({ name: "ask", arguments: { as: "Boardsmith", asked_by: "Program", ...asAsk } });
+  assert.equal(claimed.result?.isError, true, "asked_by Program from a role");
+  assert.match(JSON.stringify(claimed.result), /reserved-name/, "refused by the reserved name itself, not by another rule");
   assert.deepEqual(await open(env.DB), [], "no ask by Program was made");
 });
