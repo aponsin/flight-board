@@ -1,0 +1,1 @@
+SECURE: ready-checks-every-commit #C1479 at 93a47c52a927d80cc1aeb0509801833aa3f938f4, line from e138315d2338c9409cee46b742a3d702aaf21f39 (1 commit). Re-cut of 12324814b2ddc769d3ac5cafd41360876af0ca87, range-diff equal, only its empty first commit dropped, so its probe and mutations (8/8) stand. Suite 4212 pass 0 fail 1 skipped; Security
