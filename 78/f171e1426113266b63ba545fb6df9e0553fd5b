@@ -1,0 +1,2 @@
+PASS #C1471, line from b455f910f2d14c05caa629e5f11c07a59ddf1c1d: F1-F7 fixed, checked in Chrome (slow phone, failed sends, card threads). Suite 4095 pass, 0 fail, 1 skipped. Mutation 18/21 on c05f8b5c (one survivor was the clock, now gone; two INFO); mutants of the last change still running.
+signed-by: Checker 2
