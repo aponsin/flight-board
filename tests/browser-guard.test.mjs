@@ -49,12 +49,27 @@ test("only a folder named rb-… under the temp folder is removed", { timeout: 3
   assert.equal(existsSync(dir), true, "a folder that is not an rb- folder stays");
 });
 
-test("the guard ends by itself once the folder is gone (the normal stop removed it), and touches nothing", { timeout: 30000 }, async (t) => {
+test("the guard ends by itself once the folder is gone AND nothing carries it any more (the normal stop removed both), and touches nothing", { timeout: 30000 }, async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "rb-guard-")), b = browser(dir), parent = testProcess();
   t.after(() => { try { b.kill("SIGKILL"); } catch { /* gone */ } try { parent.kill("SIGKILL"); } catch { /* gone */ } stopDir(dir); });
   const g = guardBrowser({ pid: b.pid, dir, parent: parent.pid });
   assert.equal(guardIsRunning(g), true);
   rmSync(dir, { recursive: true, force: true });
-  assert.equal(await until(() => !guardIsRunning(g)), true, "the guard is gone once the folder is");
-  assert.equal(alive(b.pid), true, "and the browser was not touched by it");
+  await sleep(1500);
+  assert.equal(guardIsRunning(g), true, "the folder alone going does not end it: the browser still carries it");
+  assert.equal(alive(b.pid), true, "and while the test process lives the browser is not touched");
+  b.kill("SIGKILL");
+  assert.equal(await until(() => !guardIsRunning(g)), true, "the guard is gone once the folder and the browser both are");
+});
+
+test("the folder removed FIRST and then the test process gone: the browser that still carries the folder is stopped, and the folder removed again if it was written back (Checker 2 F1)", { timeout: 30000 }, async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "rb-guard-")), b = browser(dir), parent = testProcess();
+  t.after(() => { try { b.kill("SIGKILL"); } catch { /* gone */ } try { parent.kill("SIGKILL"); } catch { /* gone */ } stopDir(dir); });
+  const g = guardBrowser({ pid: b.pid, dir, parent: parent.pid });
+  rmSync(dir, { recursive: true, force: true }); // as the suite's own cleanup does at its end
+  parent.kill("SIGKILL");
+  assert.equal(await until(() => !alive(b.pid)), true, "the browser is stopped although its folder was already gone");
+  assert.deepEqual(pidsWithDir(dir), []);
+  assert.equal(await until(() => !guardIsRunning(g)), true, "and the guard ends");
+  assert.equal(existsSync(dir), false);
 });
