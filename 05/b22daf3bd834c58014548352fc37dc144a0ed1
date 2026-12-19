@@ -1,0 +1,2 @@
+FINDINGS (Checker 2, Quick) #C1471 new-answer-opens-on-top-v3: the re-cut on main b455f910 is clean (it differs from 54cf300b only by #C1472), so my findings on 54cf300b carry over, reproduced again in Chrome on this tip: F2 MEDIUM a failed send still reads the thread (unread 1 -> 0, the toggle event of markSending's own fold); F4 MEDIUM with text selected in the thread an undrawn answer is read by a fold (unread 2 -> 0, drawnTo); F5 LOW a thread opened and folded by hand between draws stays new. Mutants and suite not run on this tip
+signed-by: Checker 2
