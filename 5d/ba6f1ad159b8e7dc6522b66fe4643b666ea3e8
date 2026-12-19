@@ -1,0 +1,2 @@
+PASS Quick: hold-line-follow-ups-v2 #C1468 #C1470 line from 008e4fcdb4fadf71bdfe7d0a3373f1e175ad8a26; suite 4058 pass 0 fail 1 skipped; mutation 21/22 killed; a failing read after the save still answers ok; a broken browser close leaves 0 processes with the new safety net, 7 without it; INFO: on a paused card the line still names the store's 2 h end, which does not lift a pause; lifting the pause in the same write is untested (A8); a killed test leaves its decoy folder, the changelog says it is removed; Checker 2
+signed-by: Checker 2
