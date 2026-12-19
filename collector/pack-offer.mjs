@@ -20,6 +20,15 @@ export const PACK_NOTES = "flight-board/pack", SECURITY_NOTES = "flight-board/se
 const FULL = /^[0-9a-f]{40}$/;
 const sha256 = (buf) => createHash("sha256").update(buf).digest("hex");
 
+// The text of the pack note on `pin`: "" when it has none, null when git itself failed (a failure to read is never a withdrawal and never a sign: nothing is offered and no ask is called off on it).
+// `git notes show` fails the same way for "no note" and for a broken repository, so the notes of the ref are listed first (that exits 0 with no lines when there are none).
+export function readNote(git, pin) {
+  const all = git(["notes", `--ref=${PACK_NOTES}`, "list"]);
+  if (all === null) return null;
+  if (!all.split("\n").some((l) => l.trim().split(/\s+/)[1] === pin)) return "";
+  return git(["notes", `--ref=${PACK_NOTES}`, "show", pin]);
+}
+
 // The pin of the newest pack whose deploy step ran here (its .done holds its pin), or null.
 export function installedPin(folder) {
   let names;
@@ -87,9 +96,13 @@ export function packOfferPlan({ folder, folderShown, git }) {
   // An older pack that never ran can hold an open ask: its sign withdrawn, or a file changed after the sign, calls that ask off whatever the newest pack is doing.
   const waiting0 = waitingPair(folder);
   const withdraws = [];
+  const ranMax = ranPacks(folder)[0] ?? 0;
   for (const p of unrunPacks(folder)) {
     if (waiting0 && p.n === waiting0.n) continue;
-    const st = signOf(git(["notes", `--ref=${PACK_NOTES}`, "show", p.sha]) ?? "", `pc${p.n}`, p.sha);
+    if (p.n < ranMax) continue; // a pack below the one installed can never be offered again, and its ask is already called off: nothing is posted for it every minute (Checker 2 F12)
+    const note = readNote(git, p.sha);
+    if (note === null) continue; // git failed: neither a sign nor a withdrawal
+    const st = signOf(note, `pc${p.n}`, p.sha);
     if (st.state === "withdrawn") withdraws.push({ kind: "withdraw", pack: `pc${p.n}`, pin: p.sha });
     else if (st.state === "safe" && Object.entries(packHashes(folder, `pc${p.n}`)).some(([k, v]) => v !== st.sign[k])) withdraws.push({ kind: "withdraw", pack: `pc${p.n}`, pin: p.sha, why: "changed" });
   }
@@ -105,8 +118,9 @@ function newestPlan({ folder, folderShown, git }) {
   if (!waiting) return none("no pack waits for the install");
   const pack = `pc${waiting.n}`, pin = waiting.sha, installed = installedPin(folder);
   if (!installed) return none("no pack has been installed here yet: the first install is by hand");
-  const note = git(["notes", `--ref=${PACK_NOTES}`, "show", pin]);
-  const s = signOf(note ?? "", pack, pin);
+  const note = readNote(git, pin);
+  if (note === null) return none("git could not read the pack's note: nothing is offered and nothing is called off");
+  const s = signOf(note, pack, pin);
   if (s.state === "withdrawn") return { act: "withdraw", withdraw: { kind: "withdraw", pack, pin } };
   if (s.state !== "safe") return none(`${pack} is not signed by Security yet`);
   const sign = s.sign, hashes = packHashes(folder, pack);
@@ -134,7 +148,9 @@ export function packUnsigned({ folder, repoPath, setting, git: gitImpl }) {
   if (!waiting || !installedPin(folder)) return null;
   const git = gitImpl ?? ((args) => { try { return execFileSync("git", ["-C", repoPath, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 8000 }).trim(); } catch { return null; } });
   const pack = `pc${waiting.n}`;
-  const s = signOf(git(["notes", `--ref=${PACK_NOTES}`, "show", waiting.sha]) ?? "", pack, waiting.sha);
+  const note = readNote(git, waiting.sha);
+  if (note === null) return null; // git failed: Security is not woken for what might be signed
+  const s = signOf(note, pack, waiting.sha);
   if (s.state !== "safe") return { pack };
   return s.sign.from === installedPin(folder) ? null : { pack, stale: true }; // signed from a pin that another pack has since replaced as the installed one: it cannot be offered, so it needs a new pack and a new sign
 }

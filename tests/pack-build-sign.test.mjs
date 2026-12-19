@@ -72,7 +72,8 @@ test("the job makes the next pack number at main's tip once; tests-only landings
     const r = w.go();
     assert.equal(r.built, true, JSON.stringify(r));
     assert.equal(r.n, 2);
-    assert.ok(w.calls.some((c) => c.startsWith(`node`) && c.includes(`${w.tip} 2`)), w.calls.join("\n"));
+    assert.ok(w.calls.some((c) => c.startsWith(process.execPath) && c.includes(`${w.tip} 2`)), w.calls.join("\n"));
+    assert.ok(!w.calls.some((c) => c.startsWith("node ")), "node by its full path, never found on a PATH");
     assert.equal(w.go().built, false, "the same tip is not tried twice");
   } finally { rmSync(w.folder, { recursive: true, force: true }); }
   w = jobWorld(["tests/a.test.mjs", "docs/DATA.md"]);
@@ -172,7 +173,7 @@ test("the newest pack stands at its tip, unless Security signed it from a pin th
     const from = "a".repeat(40);
     writeFileSync(join(w.folder, "board-store-deploy-pc2.mjs"), `const SIGNED = "${w.tip}";`);
     const sign = (f) => `SAFE pack=pc2 pin=${w.tip} from=${f} deploy=${"1".repeat(64)} tree=${"2".repeat(64)} run=${"3".repeat(64)} steps=${"4".repeat(64)} hooks=none land=none probes=none\nsigned-by: Security`;
-    const git = (note) => (a) => (a[0] === "notes" ? note : w.git(a));
+    const git = (note) => (a) => (a[0] === "notes" ? (a.includes("list") ? (note ? `abc ${w.tip}` : "") : note) : w.git(a));
     const go = (note) => packBuildJob({ view: view([card(1)]), folder: w.folder, repoPath: "/r", dir: w.folder, git: git(note), run: () => ({ status: 0 }), secure: SECURE_OK });
     assert.match(go(sign(from)).why, /newest pack's pin already/, "signed from the installed pin: it stands");
     assert.match(go(null).why, /newest pack's pin already/, "unsigned: it stands (Security signs it)");
@@ -192,9 +193,42 @@ test("the newest pack stands at its tip, unless Security signed it from a pin th
   } finally { rmSync(w.folder, { recursive: true, force: true }); }
 });
 
+test("a rebuild of a pack signed from a replaced pin happens when the cards read as packed, as the collector reads them (Checker 2 F11)", () => {
+  const w = jobWorld(["worker/a.mjs"]);
+  try {
+    const from = "a".repeat(40), other = "d".repeat(40);
+    writeFileSync(join(w.folder, "board-store-deploy-pc2.mjs"), `const SIGNED = "${w.tip}";`);
+    writeFileSync(join(w.folder, "board-store-deploy-pc1.mjs"), `const SIGNED = "${other}";`);
+    writeFileSync(join(w.folder, "board-store-deploy-pc1.done"), other);
+    const note = `SAFE pack=pc2 pin=${w.tip} from=${from} deploy=${"1".repeat(64)} tree=${"2".repeat(64)} run=${"3".repeat(64)} steps=${"4".repeat(64)} hooks=none land=none probes=none\nsigned-by: Security`;
+    const git = (a) => (a[0] === "notes" ? (a.includes("list") ? `abc ${w.tip}` : note) : a[0] === "log" ? "A card #C1 landed" : w.git(a));
+    const packed = view([card(1)], { "c-1": { ...landedEv, packed: true, pack: 2 } });
+    const r = packBuildJob({ view: packed, folder: w.folder, repoPath: "/r", dir: w.folder, git, run: () => ({ status: 0 }), secure: SECURE_OK });
+    assert.equal(r.built, true, JSON.stringify(r));
+    assert.equal(r.n, 3);
+    // the same view with the sign made from the installed pin: the pack stands, nothing is rebuilt
+    const ok = packBuildJob({ view: packed, folder: w.folder, repoPath: "/r", dir: join(w.folder, "other"), git: (a) => (a[0] === "notes" && !a.includes("list") ? note.replace(from, other) : git(a)), run: () => ({ status: 0 }), secure: SECURE_OK });
+    assert.equal(ok.built, false);
+    assert.match(ok.why, /nothing landed waits for a pack/);
+  } finally { rmSync(w.folder, { recursive: true, force: true }); }
+});
+
 test("Security's dispatch line for an unsigned pack says what to do: check it and sign it with sign-pack.mjs, not the generic idle line (Checker 2 F7)", () => {
   const line = dispatchLine({ card: "pack-review-pc7", role: "Security", phase: "ship", step: "packsign", level: 1, since: 1 });
   assert.match(line, /^DISPATCH pack-review-pc7 at ship: it is a deploy pack built and waiting for your sign/);
   assert.match(line, /sign-pack\.mjs safe <pack>/);
   assert.doesNotMatch(line, /your session has been idle/);
+});
+
+test("a build recorded as done for one installed pin does not stop a build for another: the state is of the tip AND the installed pin (Checker 2 X4)", () => {
+  const w = jobWorld(["worker/a.mjs"]);
+  try {
+    assert.equal(w.go().built, true);
+    assert.equal(w.go().built, false, "the same tip and installed pin: done");
+    const other = "c".repeat(40);
+    writeFileSync(join(w.folder, "board-store-deploy-pc1.mjs"), `const SIGNED = "${other}";`);
+    writeFileSync(join(w.folder, "board-store-deploy-pc1.done"), other);
+    const r = w.go();
+    assert.equal(r.built, true, `another installed pin is another build: ${JSON.stringify(r)}`);
+  } finally { rmSync(w.folder, { recursive: true, force: true }); }
 });

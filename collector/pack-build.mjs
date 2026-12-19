@@ -16,10 +16,11 @@ import { join } from "node:path";
 import { batchOf, holdOpen } from "./store-dispatch.mjs";
 import { stageOf, stageRank, groupStage } from "../worker/group-rule.mjs";
 import { isBoardRepo } from "../worker/board-rules.mjs";
-import { installedPin, PACK_NOTES, rangeSecure } from "./pack-offer.mjs";
+import { installedPin, readNote, rangeSecure, cardNumbers } from "./pack-offer.mjs";
 import { waitingPair } from "./pair-wait.mjs";
 import { signOf } from "../worker/pack-offer.mjs";
 
+export const NOTHING_WAITS = "nothing landed waits for a pack";
 export const NO_PACK_PATHS = /^(tests\/|docs\/|CHANGELOG\.d\/|CHANGELOG\.md$|README\.md$)/;
 export const packSettingOn = (view) => view?.evidence?.knobs?.value?.values?.packOfferOn === 1;
 
@@ -46,7 +47,7 @@ export function packBuildDecision(view, { now = Date.now(), endPassed = endPasse
   const waitsForPack = all.filter((c) => Number.isInteger(c.num) && stageOf(c, evidenceOf(c.id)) === "landed" && !open(evidenceOf(c.id)));
   const held = (c) => !!c.paused || (typeof c.blocked_reason === "string" && c.blocked_reason !== "") || holdOpen(c, now, endPassed);
   const ready = waitsForPack.filter((c) => !held(c));
-  if (!ready.length) return { build: false, why: "nothing landed waits for a pack" };
+  if (!ready.length) return { build: false, why: NOTHING_WAITS };
   // Main's tip carries every landed card, so a landed card that is held, paused or blocked stops the pack (it would ride in it): nothing is built until its hold is lifted.
   const heldLanded = waitsForPack.filter(held);
   if (heldLanded.length) return { build: false, why: `a landed card is held: ${heldLanded.map((c) => `#C${c.num}`).join(", ")}` };
@@ -69,18 +70,36 @@ export const RETRY_MS = 15 * 60 * 1000;
 // dispatch reads it. argv: tip n folder worktree tmp repo stateFile installed.
 export const BUILD_RUNNER = `const cp=require("node:child_process"),fs=require("node:fs"),path=require("node:path");
 const [tip,n,folder,wt,tmp,repo,stateFile,installed]=process.argv.slice(1);let ok=false;
-try{cp.execFileSync("node",[path.join(wt,"scripts","make-pair.mjs"),tip,n,"--out",folder,"--repo",wt],{cwd:wt,stdio:"ignore",timeout:600000});ok=true}catch{}
+// node by its own full path: the background job's PATH has no node (it lives under nvm), and make-pair needs none on a PATH
+try{cp.execFileSync(process.execPath,[path.join(wt,"scripts","make-pair.mjs"),tip,n,"--out",folder,"--repo",wt],{cwd:wt,stdio:"ignore",timeout:600000});ok=true}catch{}
 try{fs.writeFileSync(stateFile,JSON.stringify({tip,installed,at:Date.now(),state:ok?"done":"failed"}),{mode:0o600})}catch{}
 try{cp.execFileSync("git",["-C",repo,"worktree","remove","--force",wt],{stdio:"ignore"})}catch{}
 try{fs.rmSync(tmp,{recursive:true,force:true})}catch{}`;
 
+// The waiting pack is signed SAFE from a pin that is not the installed one now (another pack was installed since): it can never be offered. A note git could not read says nothing.
+function signedFromAnotherPin(folder, git) {
+  const w = waitingPair(folder), installed = installedPin(folder);
+  if (!w || !installed) return false;
+  const note = readNote(git, w.sha);
+  if (note === null) return false;
+  const s = signOf(note, `pc${w.n}`, w.sha);
+  return s.state === "safe" && s.sign.from !== installed;
+}
+
 // The job. git(args) returns trimmed stdout or null; run(cmd, args, opts) runs a child to its end and returns { status } (tests); start(cmd, args) starts one apart and returns at once (the real build).
 // Builds at most one pack per main tip and installed pin; the state file keeps the last try: done is never made again, failed or lost is tried again after RETRY_MS.
 export function packBuildJob({ view, folder, repoPath, dir, now = Date.now(), endPassed, git: gitImpl, run: runImpl, start: startImpl, secure: secureImpl, log = () => {} }) {
-  const d = packBuildDecision(view, { now, ...(endPassed ? { endPassed } : {}) });
-  if (!d.build) return { built: false, why: d.why };
-  if (typeof folder !== "string" || !folder || typeof repoPath !== "string" || !repoPath) return { built: false, why: "no pack folder or repository set" };
+  let d = packBuildDecision(view, { now, ...(endPassed ? { endPassed } : {}) });
+  if (!d.build && d.why !== NOTHING_WAITS) return { built: false, why: d.why };
+  if (typeof folder !== "string" || !folder || typeof repoPath !== "string" || !repoPath) return { built: false, why: d.build ? "no pack folder or repository set" : d.why };
   const git = gitImpl ?? ((a) => { try { return execFileSync("git", ["-C", repoPath, ...a], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 60_000 }).trim(); } catch { return null; } });
+  // Nothing waits for a pack, yet the waiting pack is signed from a pin that is no longer the installed one: it can never be offered, so a new pack is built at the same tip (the cards are read from the commits).
+  // The landed cards read as packed because that pack holds them whether it is signed or not (Checker 2 F11).
+  let rebuild = false;
+  if (!d.build) {
+    if (!signedFromAnotherPin(folder, git)) return { built: false, why: d.why };
+    rebuild = true;
+  }
   git(["fetch", "-q", "origin", "main"]);
   const tip = git(["rev-parse", "origin/main"]);
   if (!/^[0-9a-f]{40}$/.test(tip ?? "")) return { built: false, why: "origin/main is not readable" };
@@ -91,9 +110,9 @@ export function packBuildJob({ view, folder, repoPath, dir, now = Date.now(), en
   if (newestPin === tip) {
     // The newest pack is at this tip. It stands unless Security signed it from a pin that is no longer the installed one (another pack was installed since): then it can never be offered, and a new one is built at the same tip.
     const w = waitingPair(folder);
-    const s = w && w.sha === tip ? signOf(git(["notes", `--ref=${PACK_NOTES}`, "show", tip]) ?? "", `pc${w.n}`, tip) : null;
-    if (!(s && s.state === "safe" && s.sign.from !== installed)) return { built: false, why: "main's tip is the newest pack's pin already" };
+    if (!(w && w.sha === tip && signedFromAnotherPin(folder, git))) return { built: false, why: "main's tip is the newest pack's pin already" };
   }
+  if (rebuild) d = { build: true, cards: cardNumbers((git(["log", "--format=%s", `${installed}..${tip}`]) ?? "").split("\n").filter(Boolean)) };
   const paths = (git(["diff", "--name-only", `${installed}..${tip}`]) ?? "").split("\n").filter(Boolean);
   if (!paths.length || paths.every((p) => NO_PACK_PATHS.test(p))) return { built: false, why: "only tests and docs changed since the installed pack: no pack, no install" };
   // Nothing runs from main's tip (make-pair is the checkout's own script, run on this Mac) until every commit since the installed pin is signed SECURE; the tip is not recorded as tried, so it builds once signed.
@@ -112,7 +131,7 @@ export function packBuildJob({ view, folder, repoPath, dir, now = Date.now(), en
   try {
     if (git(["worktree", "add", "--detach", wt, tip]) === null && !existsSync(wt)) { write("failed"); return { built: false, why: "no checkout of the tip" }; }
     if (runImpl) {
-      const r = runImpl("node", [join(wt, "scripts", "make-pair.mjs"), tip, String(n), "--out", folder, "--repo", wt], { cwd: wt });
+      const r = runImpl(process.execPath, [join(wt, "scripts", "make-pair.mjs"), tip, String(n), "--out", folder, "--repo", wt], { cwd: wt });
       if (r.status !== 0) { write("failed"); log(`pack build: make-pair pc${n} failed (${r.status})`); return { built: false, why: "make-pair failed", n }; }
       write("done");
     } else {

@@ -250,3 +250,15 @@ test("the setting gates offers only: a withdrawal goes through with the setting 
   assert.equal(rule(await offerPack(db2, T + 2 * MIN, { kind: "withdraw", pack: "pc155", pin: h("b", 40), why: "because I say so" })), "pack-offer-shape");
   assert.equal(b.ok, true);
 });
+
+test("a pack called off and then signed again with the same files is offered again, even after he closed the called-off ask (Checker 2 F10)", async () => {
+  const db = await board();
+  const a = await offerPack(db, T, offer());
+  const w = await offerPack(db, T + MIN, { kind: "withdraw", pack: "pc155", pin: h("b", 40) });
+  assert.deepEqual(w.outdated, [a.num]);
+  await db.prepare("UPDATE asks SET closed_at = ? WHERE id = ?").bind(T + 2 * MIN, a.id).run();
+  const again = await offerPack(db, T + 3 * MIN, offer());
+  assert.equal(again.ok, true, JSON.stringify(again));
+  assert.equal(again.unchanged, undefined, "a new ask, not 'closed, unchanged'");
+  assert.equal((await open(db)).length, 1);
+});

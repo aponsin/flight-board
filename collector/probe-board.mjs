@@ -90,14 +90,16 @@ export async function liveJob({ base, headers, productUrl, fetchImpl = fetch, lo
 
 // The owners' dispatch (#C821): read the store's view, write dispatch.json and dispatch-state.json for the role watches. `dir` is
 // <stateDir>/<board>; roster and lead come from the team's board.config.json.
-export async function dispatchJob({ base, headers, fetchImpl = fetch, dir, roster, lead, ceiling, reviewers = null, pairFolder = "", repoPath = "", pairCovers = undefined, now = Date.now, log = () => {} }) {
+export async function dispatchJob({ base, headers, fetchImpl = fetch, dir, roster, lead, ceiling, reviewers = null, pairFolder = "", repoPath = "", pairCovers = undefined, now = Date.now, log = () => {}, packFns = {} }) {
+  // packFns: the three pack jobs (tests pass their own to see that each is wired; the real ones are the default)
+  const { unsigned = packUnsigned, build = packBuildJob, offer = packOfferJob } = packFns;
   const r = await probeFetch({ base, headers }, "/api/view", { method: "GET", fetchImpl });
   if (!r.ok) throw new Error(`view answered ${r.status}`);
   const view = await r.json();
   // #C1013: a pair built and waiting for the install covers the cards it descends from: no build turn for them. No pairFolder: nothing skipped.
   let covers = pairCovers ?? null;
   if (covers === null) { try { covers = pairCoversFor({ folder: pairFolder, repoPath }); } catch (e) { log(`dispatch: waiting pair not read: ${e?.message ?? e}`); } }
-  let packReview = null; try { packReview = packUnsigned({ folder: pairFolder, repoPath, setting: packSettingOn(view) }); } catch (e) { log(`dispatch: pack sign not read: ${e?.message ?? e}`); }
+  let packReview = null; try { packReview = unsigned({ folder: pairFolder, repoPath, setting: packSettingOn(view) }); } catch (e) { log(`dispatch: pack sign not read: ${e?.message ?? e}`); }
   const run = dispatchRun(view, { dir, roster, lead, ceiling, now: now(), log, pairCovers: covers, reviewers, packReview }); // #C1098: the checker phase's reviewer per repository; #C973: the quota ceiling from the team config
   // #C914: the queue file the builder's stack-ready command reads (ids only). A failed write never stops the dispatch.
   try { writeStackQueue(view, { dir, now: now() }); } catch (e) { log(`dispatch: stack-queue.json not written: ${e?.message ?? e}`); }
@@ -114,9 +116,9 @@ export async function dispatchJob({ base, headers, fetchImpl = fetch, dir, roste
     } catch (e) { log(`dispatch: build start for ${card} not posted: ${e?.message ?? e}`); }
   }
   // #C1474: what landed whole is packed by the script at main's tip (the setting packOfferOn gates it). A failure here never stops the dispatch.
-  try { packBuildJob({ view, folder: pairFolder, repoPath, dir, now: now(), log }); } catch (e) { log(`dispatch: pack build not run: ${e?.message ?? e}`); }
+  try { build({ view, folder: pairFolder, repoPath, dir, now: now(), log }); } catch (e) { log(`dispatch: pack build not run: ${e?.message ?? e}`); }
   // #C1474: a built pack Security signed is offered to the owner for install (the Worker takes it only while its packOfferOn setting is 1). A failure here never stops the dispatch.
-  try { await packOfferJob({ folder: pairFolder, repoPath, home: homedir(), post: (path, body) => post(fetchImpl, base, headers, path, body), log }); } catch (e) { log(`dispatch: pack offer not run: ${e?.message ?? e}`); }
+  try { await offer({ folder: pairFolder, repoPath, home: homedir(), post: (path, body) => post(fetchImpl, base, headers, path, body), log }); } catch (e) { log(`dispatch: pack offer not run: ${e?.message ?? e}`); }
   return run;
 }
 // The cards whose builder the dispatch wakes to build from nothing: step build, no sha (a rework has a sha, an outside card another step).

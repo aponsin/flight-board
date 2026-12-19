@@ -29,8 +29,8 @@ export async function offerPack(db, now, offer) {
   // The same pack twice does nothing; an older pack than one already offered (answered or not) is refused; a pack with the same number but other hashes is refused too.
   const same = open.find((a) => titleNum(a.title) === n);
   let made;
-  // An ask of this very pack with these very lines that someone already CLOSED (answered, or put away by Manager) is handled: it is not posted again every minute.
-  const closedBefore = (await db.prepare("SELECT body FROM asks WHERE asked_by = ? AND type = 'Terminal' AND closed_at IS NOT NULL AND title LIKE ?").bind(PROGRAM, `Install pack ${offer.pack} %`).all()).results;
+  // An ask of this very pack with these very lines that someone already CLOSED (answered, or put away by Manager) is handled (one the program called off is not: a pack signed again may be offered again, Checker 2 F10): it is not posted again every minute.
+  const closedBefore = (await db.prepare("SELECT body FROM asks WHERE asked_by = ? AND type = 'Terminal' AND closed_at IS NOT NULL AND outdated_at IS NULL AND title LIKE ?").bind(PROGRAM, `Install pack ${offer.pack} %`).all()).results;
   if (!same && closedBefore.some((a) => { try { return JSON.stringify(JSON.parse(a.body)?.commands) === JSON.stringify(commands); } catch { return false; } })) return { ok: true, unchanged: true, closed: true, outdated: [] };
   if (same) {
     let have = null;
