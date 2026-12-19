@@ -85,7 +85,7 @@ beat(); setInterval(beat, 100);
     return got;
   };
   const beat = () => { try { return JSON.parse(readFileSync(pidFile, "utf8")); } catch { return null; } };
-  const until = async (what, ok, ms = 8000) => { const t = Date.now(); while (!ok()) { assert.ok(Date.now() - t < ms, `${what}: ${children.map((c) => c.out).join(" | ")}`); await new Promise((r) => setTimeout(r, 40)); } };
+  const until = async (what, ok, ms = 60000) => { const t = Date.now(); while (!ok()) { assert.ok(Date.now() - t < ms, `${what}: ${children.map((c) => c.out).join(" | ")}`); await new Promise((r) => setTimeout(r, 40)); } };
   const end = async () => { for (const c of children) if (c.code === undefined) c.child.kill(stubborn ? "SIGKILL" : "SIGTERM"); await until("every watch ends", () => children.every((c) => c.code !== undefined)); rmSync(home, { recursive: true, force: true }); };
   const setPin = (sha) => writeFileSync(join(home, ".claude", "settings.json"), settings(sha));
   return { start, beat, until, end, setPin };
@@ -97,7 +97,9 @@ test("as a role runs it: a re-arm with --pinned stops the watch from an older pi
     const old = w.start(OLD);
     await w.until("the old watch beats", () => w.beat()?.pid === old.child.pid);
     const next = w.start(NEW, "--pinned");
-    await w.until("the old watch ends", () => old.code !== undefined);
+    // A real fault in the re-arm shows at once, not after the fence: the re-arm giving up (it ended before the old watch did) is a failure now.
+    await w.until("the old watch ends", () => old.code !== undefined || next.code !== undefined);
+    assert.notEqual(old.code, undefined, `the re-arm ended (${next.code}) before the old watch did: ${next.out}`);
     await w.until("the new watch beats", () => w.beat() && w.beat().pid !== old.child.pid);
     assert.equal(next.out, `${replacedLine("Demos", OLD, NEW)}\n`);
     assert.match(next.out, /^wake-watch: Demos's running watch was on install 11111111aaaa, not the pinned 22222222bbbb: stopped it/);

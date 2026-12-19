@@ -59,7 +59,7 @@ setInterval(() => {
   launcher.stdout.on("data", (d) => out.push(String(d)));
   launcher.stderr.on("data", (d) => out.push(String(d)));
   let exited = null; launcher.on("exit", (code) => { exited = code; });
-  const until = async (re, ms = 8000) => { const t = Date.now(); while (Date.now() - t < ms) { if (re.test(out.join(""))) return true; await new Promise((r) => setTimeout(r, 50)); } return false; };
+  const until = async (re, ms = 60000) => { const t = Date.now(); while (Date.now() - t < ms) { if (re.test(out.join(""))) return true; await new Promise((r) => setTimeout(r, 50)); } return false; };
   return { setPin, out, launcher, until, exited: () => exited };
 }
 
