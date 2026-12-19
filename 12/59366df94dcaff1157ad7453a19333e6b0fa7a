@@ -1,0 +1,2 @@
+FINDINGS #C1484 scan-reads-names-too: same change as 329cb7f48a94481d31aa6d5bdf2626bb09f05d42 (range-diff equal), so F1 MEDIUM still stands: a listed entry of two words written with dashes in a file or branch name is not found. Full suite not run by me on this tip
+signed-by: Checker 2
